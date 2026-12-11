@@ -52,7 +52,9 @@ export function PreviewStates(): JSX.Element {
 
   const wizardStep =
     index === total - 2 ? 'welcome' : index === total - 1 ? 'complete' : null
-  const card = CARD_STATES[index]
+  // Index 0 is sign-in, so the gate cards start at 1 — the previous mapping was
+  // off by one and silently rendered nothing for the last card.
+  const card = index >= 1 && index <= CARD_STATES.length ? CARD_STATES[index - 1] : undefined
   const label =
     index === 0 ? 'Sign in' : wizardStep ? `Wizard: ${wizardStep}` : card?.label ?? ''
 
