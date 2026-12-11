@@ -1,43 +1,44 @@
 import { useEffect, useState } from 'react'
-import { AudioLines, LoaderCircle, Settings } from 'lucide-react'
+import { Spinner } from '../ui/Spinner'
+import { WindowControls } from './WindowControls'
 
+/**
+ * The panel's chrome row — rendered only when it has something to hold.
+ *
+ * On Home there is deliberately no row: the capture card's own header carries
+ * the panel's minimise/close inline with Settings and the avatar, so one row
+ * holds everything. Rendering a second, mostly empty row above it was the
+ * awkward gap between the controls and the card.
+ *
+ * On screens without a card header (Settings, Recording, enrolment) this row
+ * returns with the window controls, and with live status when there is any.
+ */
 interface TopBarProps {
-  settingsActive?: boolean
   recordingState?: 'idle' | 'recording' | 'processing'
   statusText?: string | null
   statusDetail?: string | null
   recordingStartedAt?: number | null
   recordingPausedAt?: number | null
   recordingPausedAccum?: number
-  onOpenHome: () => void
-  onOpenSettings: () => void
   onOpenRecording?: (() => void) | null
-  userName?: string
+  /** False when the screen's own header already carries the window controls. */
+  showWindowControls?: boolean
 }
 
+/** Height of the row in px (h-10). AppShell adds it to the window size request. */
+export const TOP_BAR_HEIGHT = 40
+
 export function TopBar({
-  settingsActive = false,
   recordingState = 'idle',
   statusText,
   statusDetail,
   recordingStartedAt,
   recordingPausedAt = null,
   recordingPausedAccum = 0,
-  onOpenHome,
-  onOpenSettings,
   onOpenRecording,
-  userName
+  showWindowControls = true
 }: TopBarProps): JSX.Element {
   const [now, setNow] = useState(Date.now())
-  const initials = userName
-    ? userName
-        .split(' ')
-        .map((part) => part[0])
-        .filter(Boolean)
-        .slice(0, 2)
-        .join('')
-        .toUpperCase()
-    : '?'
   const recording = recordingState === 'recording'
   const processing = recordingState === 'processing'
   const visibleStatus =
@@ -57,90 +58,49 @@ export function TopBar({
   }, [recording, recordingPausedAt])
 
   return (
-    <header
-      className="mn-topbar grid h-10 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-edge-tertiary bg-[var(--color-background-chrome)] px-3"
-      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-    >
-      <button
-        type="button"
-        onClick={onOpenHome}
-        className="ui-control flex min-w-0 items-center gap-[7px] justify-self-start rounded-md pr-2 text-content-primary hover:text-content-info"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        aria-label="Go to home"
-      >
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-brand-navy text-white">
-          <AudioLines size={16} strokeWidth={1.75} />
-        </span>
-        <span className="mn-brand-label truncate text-[14px] font-medium">Meeting Notetaker</span>
-      </button>
-
-      {visibleStatus ? (
-        <button
-          type="button"
-          disabled={!recording || !onOpenRecording}
-          onClick={recording ? onOpenRecording ?? undefined : undefined}
-          className={`ui-control flex min-w-0 max-w-full items-center justify-center gap-[7px] justify-self-center rounded-md px-2.5 py-1 text-[12px] ${
-            recording
-              ? 'bg-bg-warning text-content-primary hover:opacity-90'
-              : 'text-content-secondary'
-          } disabled:cursor-default`}
-          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        >
-          {recording ? (
-            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--color-button-stop)]" />
-          ) : processing ? (
-            <LoaderCircle
-              size={14}
-              strokeWidth={1.75}
-              className="shrink-0 animate-spin motion-reduce:animate-none"
-            />
-          ) : null}
-          <span className="min-w-0 truncate">
-            {processing ? (
-              <strong className="font-medium text-content-primary">{visibleStatus}</strong>
-            ) : recording ? (
-              <span className="mn-recording-label">{visibleStatus}</span>
-            ) : (
-              visibleStatus
-            )}
-            {processing && statusDetail ? (
-              <span className="mn-processing-detail text-content-tertiary"> · {statusDetail}</span>
+    // Controls sit on the right, in the same corner as the capture card's
+    // PanelControls, so minimise/close do not hop sides between Home and
+    // Recording. The left column mirrors their width to keep the status centred.
+    <header className="grid h-10 shrink-0 grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 px-2">
+      <span aria-hidden="true" />
+      <div className="col-start-2 flex min-w-0 justify-center">
+        {visibleStatus ? (
+          <button
+            type="button"
+            disabled={!recording || !onOpenRecording}
+            onClick={recording ? onOpenRecording ?? undefined : undefined}
+            className={`flex min-w-0 max-w-full items-center justify-center gap-[7px] rounded-[10px] px-2.5 py-1 text-[12px] ${
+              recording
+                ? 'bg-bg-warning text-content-primary hover:opacity-90'
+                : 'text-content-secondary'
+            } disabled:cursor-default ${recording ? 'ui-control' : ''}`}
+          >
+            {recording ? (
+              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--color-button-stop)]" />
+            ) : processing ? (
+              <Spinner size={14} />
             ) : null}
-          </span>
-          {recordingElapsed ? (
-            <strong className="shrink-0 font-medium tabular-nums">{recordingElapsed}</strong>
-          ) : null}
-        </button>
-      ) : (
-        <span />
-      )}
-
-      <div
-        data-no-drag
-        className="flex items-center gap-[7px] justify-self-end"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
-        <button
-          type="button"
-          title="Settings"
-          aria-label="Open settings"
-          aria-pressed={settingsActive}
-          onClick={onOpenSettings}
-          className={`ui-control flex h-8 w-8 items-center justify-center rounded-md ${
-            settingsActive
-              ? 'bg-bg-info text-content-info'
-              : 'text-content-tertiary hover:bg-bg-tertiary hover:text-content-secondary'
-          }`}
-        >
-          <Settings size={17} strokeWidth={1.75} />
-        </button>
-        <div
-          className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-navy text-[11px] font-medium text-white"
-          title={userName ?? 'Signed-in user'}
-        >
-          {initials}
-        </div>
+            <span className="min-w-0 truncate">
+              {processing ? (
+                <strong className="font-medium text-content-primary">{visibleStatus}</strong>
+              ) : recording ? (
+                <span className="mn-recording-label">{visibleStatus}</span>
+              ) : (
+                visibleStatus
+              )}
+              {processing && statusDetail ? (
+                <span className="mn-processing-detail text-content-tertiary"> · {statusDetail}</span>
+              ) : null}
+            </span>
+            {recordingElapsed ? (
+              <strong className="shrink-0 font-medium tabular-nums">{recordingElapsed}</strong>
+            ) : null}
+          </button>
+        ) : (
+          <span className="sr-only">Meeting Notetaker window</span>
+        )}
       </div>
+      {showWindowControls ? <WindowControls /> : <span aria-hidden="true" />}
     </header>
   )
 }

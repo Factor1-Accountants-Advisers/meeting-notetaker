@@ -133,9 +133,12 @@ const home = renderToStaticMarkup(
     onUploadRecording={() => undefined}
   />
 )
-assert.match(home, /Add attendees/)
+// The attendees field is always visible (the panel draws "Attendees [field]"
+// on one line); there is no longer an "Add attendees" disclosure to expand.
+assert.match(home, /Attendees/)
+assert.match(home, /placeholder="Search staff or enter a work email"/)
 assert.match(home, /Optional/)
-assert.match(home, /aria-expanded="false"/)
+assert.doesNotMatch(home, /Add attendees/, 'the disclosure is gone; the field is always on screen')
 
 // IN-479: ad-hoc meetings carry a planned duration so the scheduled-end
 // auto-stop and the 5-minute extension reminder arm for manual recordings.

@@ -35,6 +35,12 @@ interface AttendeePickerProps {
   onChange: (attendees: ManualAttendee[]) => void
   disabled?: boolean
   directoryUnavailable?: boolean
+  /**
+   * Drop the picker's own "Add another person" label and outer margin, for a
+   * caller that supplies its own row label — the Home panel draws
+   * "Attendees [field]" on one line.
+   */
+  hideLabel?: boolean
 }
 
 function normalizeEmail(value: string): string {
@@ -93,7 +99,8 @@ export function AttendeePicker({
   selected,
   onChange,
   disabled = false,
-  directoryUnavailable = false
+  directoryUnavailable = false,
+  hideLabel = false
 }: AttendeePickerProps): JSX.Element {
   const [query, setQuery] = useState('')
   const [focused, setFocused] = useState(false)
@@ -223,7 +230,7 @@ export function AttendeePicker({
   }
 
   return (
-    <div className="mb-3">
+    <div className={hideLabel ? '' : 'mb-3'}>
       {selected.length > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5" aria-label="Selected attendees">
           <span className="text-[14px] font-medium text-content-tertiary">Attendees:</span>
@@ -252,12 +259,14 @@ export function AttendeePicker({
         </div>
       )}
 
-      <label
-        htmlFor="manual-attendees"
-        className="mb-1.5 block text-[14px] font-medium text-content-primary"
-      >
-        Add another person
-      </label>
+      {hideLabel ? null : (
+        <label
+          htmlFor="manual-attendees"
+          className="mb-1.5 block text-[14px] font-medium text-content-primary"
+        >
+          Add another person
+        </label>
+      )}
       <div ref={anchorRef} className="relative">
         <input
           id="manual-attendees"

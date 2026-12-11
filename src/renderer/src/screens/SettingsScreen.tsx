@@ -6,8 +6,8 @@ import {
   Check,
   ChevronRight,
   CircleCheck,
+  Download,
   Fingerprint,
-  Loader2,
   LogOut,
   MessageSquareWarning,
   Send,
@@ -15,6 +15,8 @@ import {
   X
 } from 'lucide-react'
 import { Card } from '@renderer/components/ui/Card'
+import { PanelControls } from '@renderer/components/shell/PanelControls'
+import { Spinner } from '@renderer/components/ui/Spinner'
 import { SelectMenu, type SelectOption } from '@renderer/components/ui/SelectMenu'
 import { loadPrefs, savePrefs } from '@renderer/lib/prefs'
 import type { Theme } from '@renderer/lib/theme'
@@ -216,10 +218,15 @@ export function SettingsScreen({
     <>
       {page === 'main' ? (
         <div key="settings-main" className="ui-enter flex flex-col gap-3">
-          <SettingsHeader eyebrow="Preferences" title="Settings" onClose={onClose} />
+          <SettingsHeader
+            eyebrow="Preferences"
+            title="Settings"
+            onClose={onClose}
+            userName={userName}
+          />
 
           <div>
-            <h3 className="mb-2 mt-0 text-[18px] font-medium text-content-primary">
+            <h3 className="mb-2 mt-0 text-[15px] font-medium text-content-primary">
               Audio capture
             </h3>
             <Card className="!overflow-visible">
@@ -283,7 +290,7 @@ export function SettingsScreen({
           <button
             type="button"
             onClick={() => setPage('advanced')}
-            className="ui-control flex w-full items-center gap-[7px] border-y border-edge-tertiary py-2.5 text-left text-[14px] text-content-primary hover:bg-bg-secondary max-[400px]:grid max-[400px]:grid-cols-[1fr_auto]"
+            className="ui-control flex w-full items-center gap-[7px] rounded-control border border-edge-tertiary bg-bg-primary px-3 py-2.5 text-left text-[14px] text-content-primary hover:bg-bg-secondary"
           >
             <SlidersHorizontal size={16} strokeWidth={1.75} />
             <span>App and advanced settings</span>
@@ -311,29 +318,13 @@ export function SettingsScreen({
         </div>
       ) : (
         <div key="settings-advanced" className="ui-enter flex flex-col gap-3">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <button
-                type="button"
-                onClick={() => setPage('main')}
-                className="ui-control mb-0.5 flex items-center gap-1.5 rounded-md py-1 pr-2 text-[14px] text-content-secondary hover:text-content-primary"
-              >
-                <ArrowLeft size={15} />
-                Settings
-              </button>
-              <h2 className="m-0 text-[20px] font-medium text-content-primary">
-                App and advanced settings
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="ui-control flex min-h-7 items-center gap-1.5 rounded-control px-2 text-[14px] text-content-secondary hover:bg-bg-secondary hover:text-content-primary"
-            >
-              <X size={15} />
-              Close
-            </button>
-          </div>
+          <SettingsPageHeader
+            eyebrow="Settings"
+            title="App and advanced settings"
+            backLabel="Settings"
+            onBack={() => setPage('main')}
+            userName={userName}
+          />
 
           <SettingsGroup title="Appearance">
             <SettingRow label="Theme" hint="Match Windows or choose a fixed appearance">
@@ -366,14 +357,9 @@ export function SettingsScreen({
               label="Automatic updates"
               hint="Install approved updates when the app restarts"
             >
-              <Toggle
-                checked
-                disabled={false}
-                busy={false}
-                readOnly
-                ariaLabel="Automatic updates"
-                onChange={() => undefined}
-              />
+              {/* Not a control: updates always install on restart. Drawn as a
+                  switch it looked operable, and clicking it did nothing. */}
+              <span className="text-[14px] text-content-secondary">Always on</span>
             </SettingRow>
           </SettingsGroup>
 
@@ -402,7 +388,7 @@ export function SettingsScreen({
               <button
                 type="button"
                 onClick={onSignOut}
-                className="ui-control flex items-center gap-1.5 rounded-control border border-edge-secondary px-3 py-2 text-[14px] text-content-primary hover:bg-bg-secondary"
+                className="ui-control flex h-9 items-center gap-1.5 rounded-control border border-edge-secondary px-3 text-[14px] text-content-primary hover:bg-bg-secondary"
               >
                 <LogOut size={14} strokeWidth={1.75} />
                 Sign out
@@ -432,26 +418,65 @@ export function SettingsScreen({
 function SettingsHeader({
   eyebrow,
   title,
-  onClose
+  onClose,
+  userName
 }: {
   eyebrow: string
   title: string
   onClose: () => void
+  userName?: string
 }): JSX.Element {
   return (
-    <div className="flex items-start justify-between">
-      <div>
-        <div className="mb-0.5 text-[12px] text-content-tertiary">{eyebrow}</div>
-        <h2 className="m-0 text-[20px] font-medium text-content-primary">{title}</h2>
+    <SettingsPageHeader
+      eyebrow={eyebrow}
+      title={title}
+      backLabel="Home"
+      onBack={onClose}
+      userName={userName}
+    />
+  )
+}
+
+/**
+ * One header for both Settings pages: back control on the left, page title, and
+ * the panel's own controls on the right.
+ *
+ * This replaces the old "× Close" affordance, which duplicated the panel's close
+ * in the same corner — two X glyphs, one meaning "back to Home" and one meaning
+ * "hide to tray". Now the X is unambiguously the window, and Home is a back
+ * arrow.
+ */
+function SettingsPageHeader({
+  eyebrow,
+  title,
+  backLabel,
+  onBack,
+  userName
+}: {
+  eyebrow: string
+  title: string
+  backLabel: string
+  onBack: () => void
+  userName?: string
+}): JSX.Element {
+  return (
+    <div className="mb-1 flex items-start justify-between gap-3">
+      <div className="flex min-w-0 items-start gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          title={`Back to ${backLabel.toLowerCase()}`}
+          aria-label={`Back to ${backLabel.toLowerCase()}`}
+          className="ui-control mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-content-tertiary hover:bg-bg-secondary hover:text-content-primary"
+        >
+          <ArrowLeft size={16} strokeWidth={1.75} />
+        </button>
+        <div className="min-w-0">
+          <div className="mb-0.5 text-[12px] text-content-tertiary">{eyebrow}</div>
+          <h2 className="m-0 text-[22px] font-medium leading-tight text-content-primary">{title}</h2>
+        </div>
       </div>
-      <button
-        type="button"
-        onClick={onClose}
-        className="ui-control flex min-h-7 items-center gap-1.5 rounded-control px-2 text-[14px] text-content-secondary hover:bg-bg-secondary hover:text-content-primary"
-      >
-        <X size={15} strokeWidth={1.75} />
-        Close
-      </button>
+      <PanelControls userName={userName} />
     </div>
   )
 }
@@ -505,7 +530,7 @@ function ReportProblemModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="report-title"
-        className="ui-enter w-full max-w-[400px] rounded-card bg-bg-primary p-3"
+        className="ui-enter w-full max-w-[440px] rounded-card border border-edge-secondary bg-[var(--color-background-popover)] p-4"
       >
         <div className="mb-3.5 flex items-start justify-between gap-4">
           <h2 id="report-title" className="m-0 text-[20px] font-medium text-content-primary">
@@ -566,7 +591,7 @@ function ReportProblemModal({
                 type="button"
                 onClick={onClose}
                 disabled={sending}
-                className="ui-control min-h-7 rounded-control border border-edge-secondary px-2 text-[14px] text-content-primary hover:bg-bg-secondary disabled:opacity-50"
+                className="ui-control h-9 rounded-control border border-edge-secondary px-3 text-[14px] text-content-primary hover:bg-bg-secondary disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -574,17 +599,9 @@ function ReportProblemModal({
                 type="button"
                 disabled={!issue.trim() || sending}
                 onClick={onSend}
-                className="ui-control flex min-h-7 items-center justify-center gap-1 rounded-control bg-[var(--color-button-primary)] px-2 text-[14px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                className="ui-control flex h-9 items-center justify-center gap-1 rounded-control bg-[var(--color-button-primary)] px-3 text-[14px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {sending ? (
-                  <Loader2
-                    size={15}
-                    strokeWidth={1.75}
-                    className="animate-spin motion-reduce:animate-none"
-                  />
-                ) : (
-                  <Send size={15} strokeWidth={1.75} />
-                )}
+                {sending ? <Spinner size={15} tone="inherit" /> : <Send size={15} strokeWidth={1.75} />}
                 {sending ? 'Sending…' : 'Send report'}
               </button>
             </div>
@@ -677,7 +694,15 @@ function UpdateCheck({ previewMode }: { previewMode: boolean }): JSX.Element {
       onClick={() => void check()}
       className="ui-control flex items-center gap-1.5 rounded-md py-1 text-[14px] text-content-secondary hover:text-content-primary disabled:opacity-45"
     >
-      <CircleCheck size={15} className="text-[var(--color-status-ok)]" />
+      {busy ? (
+        <Spinner size={14} />
+      ) : status === 'Update check unavailable' ? (
+        <AlertTriangle size={15} strokeWidth={1.75} className="text-content-warning" />
+      ) : status === 'Downloading' ? (
+        <Download size={15} strokeWidth={1.75} className="text-content-info" />
+      ) : (
+        <CircleCheck size={15} className="text-[var(--color-status-ok)]" />
+      )}
       {busy ? 'Checking…' : status}
     </button>
   )

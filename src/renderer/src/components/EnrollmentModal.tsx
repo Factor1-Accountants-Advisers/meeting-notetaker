@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, Mic, MicOff, RotateCcw, Square, Upload, X } from 'lucide-react'
 import { Pill } from '@renderer/components/ui/Pill'
+import { Spinner } from '@renderer/components/ui/Spinner'
 import { enrollPerson } from '@renderer/lib/api'
 import {
   analyzeVoiceSample,
@@ -33,6 +34,19 @@ interface Props {
   /** Fired only after the backend confirms enrollment. */
   onEnrolled: (updated: StaffMember) => void
   required?: boolean
+  /**
+   * Render as a normal block instead of a fixed overlay. Used when the wizard is
+   * the whole screen (after sign-in) rather than something opened over the app:
+   * the frame then measures it and the window is exactly the right height, with
+   * no gate card peeking out behind and no reserved dead space.
+   */
+  inline?: boolean
+  /**
+   * Start on a given step. Only the screenshot harness uses this: the terminal
+   * state is otherwise reachable only by recording three samples with a
+   * microphone, which makes it awkward to review.
+   */
+  initialStep?: WizardStep
 }
 
 interface AcceptedClip {
@@ -41,8 +55,27 @@ interface AcceptedClip {
   source: 'recorded' | 'uploaded'
 }
 
-export function EnrollmentModal({ person, onClose, onEnrolled, required = false }: Props): JSX.Element {
-  const [step, setStep] = useState<WizardStep>('welcome')
+export function EnrollmentModal({
+  person,
+  onClose,
+  onEnrolled,
+  required = false,
+  inline = false,
+  initialStep = 'welcome'
+}: Props): JSX.Element {
+  // The wizard is an overlay, so the frame underneath keeps the window sized to
+  // the gate card and clips it. Ask for room while open, and tell the frame to
+  // re-measure when it closes — otherwise the window stays at wizard height.
+  useEffect(() => {
+    // Ask the frame to reserve room: this overlay is taller than the gate card
+    // underneath, and the frame is what sizes the window.
+    if (inline) return
+    window.dispatchEvent(new CustomEvent('mn:overlay-open', { detail: { height: 480 } }))
+    return () => {
+      window.dispatchEvent(new Event('mn:overlay-close'))
+    }
+  }, [inline])
+  const [step, setStep] = useState<WizardStep>(initialStep)
   const [clips, setClips] = useState<Array<AcceptedClip | null>>([null, null, null])
   const [state, setState] = useState<RecState>('idle')
   const [seconds, setSeconds] = useState(0)
@@ -227,8 +260,17 @@ export function EnrollmentModal({ person, onClose, onEnrolled, required = false 
     (step.startsWith('sample-') && !currentClip)
 
   return (
-    <div className="ui-backdrop fixed inset-0 z-[80] flex items-center justify-center bg-[var(--color-background-modal)] p-6">
-      <div className="ui-enter w-full max-w-[480px] aspect-square max-h-full overflow-hidden rounded-lg border-[0.5px] border-edge-secondary bg-bg-primary flex flex-col">
+    <div
+      className={
+        inline
+          ? "flex w-full items-center justify-center"
+          : "ui-backdrop fixed inset-0 z-[80] flex items-center justify-center bg-[var(--color-background-modal)] p-5"
+      }
+    >
+      {/* Opaque surface: bg-primary is a 4% tint, so the gate screen behind was
+          legible through the wizard. No aspect-square either — it forced a
+          square card and clipped the content to the shorter side. */}
+      <div className="ui-enter flex max-h-full w-full max-w-[480px] flex-col overflow-hidden rounded-card border border-edge-secondary bg-[var(--color-background-popover)]">
         <div className="border-b-[0.5px] border-edge-tertiary px-5 py-4">
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -252,7 +294,7 @@ export function EnrollmentModal({ person, onClose, onEnrolled, required = false 
           <Progress step={step} clips={clips} consented={consented} />
         </div>
 
-        <div className="flex-1 min-h-0 px-5 py-5 overflow-auto transition-opacity duration-200">
+        <div key={step} className="mn-step flex-1 min-h-0 px-5 py-5 overflow-auto">
           {identityBlock && step !== 'complete' && (
             <p className="mb-4 mt-0 rounded-md border-[0.5px] border-edge-danger bg-bg-danger px-3 py-2 text-[12px] leading-relaxed text-content-danger">
               {identityBlock}
@@ -302,9 +344,9 @@ export function EnrollmentModal({ person, onClose, onEnrolled, required = false 
             <button
               type="button"
               onClick={() => enrolledResult && onEnrolled(enrolledResult)}
-              className="flex items-center gap-1.5 rounded-md border-[0.5px] border-edge-info bg-bg-info px-3.5 py-2 text-[13px] text-content-info transition-opacity"
+              className="ui-control flex items-center gap-1.5 rounded-control bg-[var(--color-button-primary)] px-3.5 py-2 text-[13px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)]"
             >
-              Get started
+              Start using Notetaker
               <ArrowRight size={14} strokeWidth={1.75} />
             </button>
           ) : step.startsWith('sample-') ? (
@@ -355,7 +397,7 @@ export function EnrollmentModal({ person, onClose, onEnrolled, required = false 
                 >
                   {state === 'saving' ? (
                     <>
-                      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" />
+                      <Spinner size={14} />
                       Creating voiceprint…
                     </>
                   ) : (
@@ -387,7 +429,7 @@ export function EnrollmentModal({ person, onClose, onEnrolled, required = false 
 function titleFor(step: WizardStep, name: string): string {
   if (step === 'welcome') return 'Welcome to Notetaker'
   if (step === 'consent') return 'Set up voice identification'
-  if (step === 'complete') return 'Voiceprint setup complete'
+  if (step === 'complete') return 'Voiceprint ready'
   const index = Number(step.slice('sample-'.length)) + 1
   return `Voice sample ${index} of ${CLIPS_NEEDED} — ${name}`
 }
@@ -395,7 +437,7 @@ function titleFor(step: WizardStep, name: string): string {
 function subtitleFor(step: WizardStep): string {
   if (step === 'welcome') return 'A quick setup step before you start recording meetings.'
   if (step === 'consent') return 'Voice samples help Notetaker identify you in transcripts.'
-  if (step === 'complete') return 'Your enrollment has been confirmed by the backend.'
+  if (step === 'complete') return 'Notetaker can now recognise your voice in transcripts.'
   return 'Read the prompt aloud in your normal meeting voice.'
 }
 
@@ -410,7 +452,7 @@ function Progress({ step, clips, consented }: { step: WizardStep; clips: Array<A
         return (
           <div key={label} className="min-w-0">
             <div
-              className={`h-1.5 rounded-full ${
+              className={`h-1.5 rounded-full transition-colors duration-300 ${
                 done ? 'bg-edge-success' : active ? 'bg-edge-info' : 'bg-edge-tertiary'
               }`}
             />
@@ -499,13 +541,13 @@ function SamplePage({
 
       {state === 'checking' && (
         <p className="mb-0 flex items-center gap-2 text-[12px] text-content-secondary">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" />
+          <Spinner size={16} />
           Checking sample quality…
         </p>
       )}
       {state === 'saving' && (
         <p className="mb-0 flex items-center gap-2 text-[12px] text-content-secondary">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" />
+          <Spinner size={16} />
           Creating your voiceprint — this can take a minute or two. Keep the app open.
         </p>
       )}
@@ -561,16 +603,34 @@ function SampleAction({
   )
 }
 
+/**
+ * The terminal state. It is the one moment in this flow where the user has done
+ * something slightly anxious (recording their voice) and needs to be told
+ * plainly that it worked and what happens next — so: one clear mark, one
+ * sentence about the outcome, one quiet fact, and a single primary action.
+ */
 function CompletePage(): JSX.Element {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 py-8 text-center">
-      <span className="flex h-11 w-11 items-center justify-center rounded-full bg-bg-success text-content-success">
-        <Check size={22} strokeWidth={2} />
+    <div className="flex h-full flex-col items-center justify-center gap-3.5 py-2 text-center">
+      <span className="relative flex h-14 w-14 items-center justify-center">
+        <span
+          aria-hidden="true"
+          className="mn-ring absolute inset-0 rounded-full border-2 border-[var(--color-border-success)]"
+        />
+        <span className="mn-check relative flex h-14 w-14 items-center justify-center rounded-full bg-bg-success text-content-success">
+          <Check size={26} strokeWidth={2} />
+        </span>
       </span>
-      <p className="m-0 text-[13px] leading-relaxed text-content-secondary">
-        Your voiceprints have been created and Notetaker is ready to use.
-      </p>
-      <Pill tone="success">Enrollment confirmed</Pill>
+      <div className="flex flex-col items-center gap-1.5">
+        <p className="m-0 max-w-[360px] text-balance text-[13px] leading-relaxed text-content-secondary">
+          Notetaker will recognise your voice in meeting transcripts. Only the
+          voiceprint was stored; the recordings are already gone.
+        </p>
+        <p className="m-0 text-[12px] text-content-tertiary">
+          You can record new samples any time from Settings.
+        </p>
+      </div>
+      <Pill tone="success">Voiceprint active</Pill>
     </div>
   )
 }

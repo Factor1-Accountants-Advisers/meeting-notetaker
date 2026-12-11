@@ -92,20 +92,35 @@ HTML does. Do not replace these charcoal surfaces with the older blue-cast
 
 Every screen sits in an app shell:
 
-- **Integrated title bar** (40px): the Electron Window Controls Overlay places
-  native Windows minimize, maximize/restore, and close controls in the same bar
-  as the app chrome. App/home sits on the left, compact recording or processing
-  status in the centre, and Settings plus the user avatar immediately before
-  the reserved native-controls area on the right. Empty regions remain
-  draggable; app controls are explicitly non-draggable. The native overlay
-  colour and symbols must follow the resolved light or dark theme.
-- **No sidebar**: primary navigation is intentionally absent from the compact
+- **Frameless panel, no title bar.** The window is `frame: false` and
+  `transparent: true`; the renderer paints the surface on `#root` — 16px radius,
+  1px edge, one outer shadow, opaque per theme, inset 8px inside the window so
+  the shadow is not clipped. There is no Window Controls Overlay: Windows draws
+  none of our chrome, so every control is ours.
+  See `docs/decisions/2026-12-11-floating-panel-window.md`.
+- **Panel controls**: minimise and close, 28px targets, top-right. On screens
+  without their own header (`WindowControls`); on Home and Settings the header
+  row carries `PanelControls` instead — avatar, minimise, Settings, close.
+  Close runs `BrowserWindow.close()`, so it hides to tray, never quits. The
+  whole panel body is a drag region; buttons, inputs, menus and dialogs opt out,
+  and dragging is suppressed while a menu or modal is open.
+- **No shell footer, no sidebar.** The window is the surface and the content owns
+  the whole area. Primary navigation is intentionally absent from the compact
   audio-first workflow.
-- **Content area**: max content width 620px with 16px outer padding. The
-  Electron window measures the active screen and adjusts its content height,
-  with a 320px minimum and 680px cap. Longer views scroll within the window.
+- **Content area**: a 16px gutter owned by the shell (`AppShell`), 620px maximum
+  width. The window measures the active screen and adjusts its content height,
+  320px minimum and 900px cap, clamped to the work area. Longer views scroll.
+  Do not put the gutter back on individual cards — Settings and Recording would
+  lose it again.
+- **Window surface**: `--page-bg` is `#242424` (dark) / `#f4f4f4` (light). The
+  Home capture card is `Card variant="flat"` and reads as the window itself.
+- **Pre-shell screens** (sign-in, enrolment gate, enrolment wizard) render
+  outside `AppShell` and use `AuthFrame`: the same controls, the same gutter, and
+  content-sized height. The frame centres content in the *panel*, not in the
+  space left under the controls band, hence the mirrored empty band beneath.
 - **Card**: translucent `bg-primary`, no default border or shadow, 20px radius,
-  and 12px padding. Use 1px separators inside cards where rows need structure.
+  and 12px padding (`variant="flat"` drops the fill and pads 16px). Use 1px
+  separators inside cards where rows need structure.
 - **Controls**: base text fields and action buttons are 28px high with a 12px
   radius. The custom select trigger is 36px high with an 8px radius; its menu
   chooses above or below based on available space and scrolls long real-device
@@ -117,10 +132,16 @@ Every screen sits in an app shell:
 
 ## Component inventory
 
-- `AppShell` — compact top bar + centered content slot; no navigation rail
-- `TopBar` — integrated draggable title bar; brand/home affordance; quiet
-  processing detail or compact live recording timer; Settings and user avatar;
-  reserved space for native Windows controls
+- `AppShell` — chrome row when one is needed, content slot with the 16px gutter,
+  no footer, no navigation rail
+- `TopBar` — the chrome row: live recording timer or quiet processing detail,
+  plus minimise/close on screens whose own header does not carry them
+- `WindowControls` — minimise and close only, for screens with no header
+- `PanelControls` — avatar, minimise, Settings, close, for Home and Settings
+- `AuthFrame` — the pre-shell equivalent of `AppShell`: controls, gutter, and
+  content-sized height for sign-in, the gate and the wizard
+- `CaptureCard` — `Card variant="flat"`: the window surface itself, with the
+  meeting title, duration, attendee field and the two capture actions
 - `CaptureCard` — “Manual capture” eyebrow, meeting title, optional attendee
   disclosure and chips, then equal-width Upload recording and Start recording
   actions

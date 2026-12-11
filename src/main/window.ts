@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeImage, nativeTheme, screen, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, screen, shell } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { logger } from './logger'
@@ -14,19 +14,10 @@ const DEFAULT_CONTENT_WIDTH = 620
 const DEFAULT_CONTENT_HEIGHT = 560
 const MIN_CONTENT_WIDTH = 400
 const MIN_CONTENT_HEIGHT = 320
-const MAX_CONTENT_HEIGHT = 680
-const TITLE_BAR_HEIGHT = 40
-
-type TitleBarTheme = 'light' | 'dark'
-
-const titleBarOverlay = (theme: TitleBarTheme): Electron.TitleBarOverlay => ({
-  color: theme === 'dark' ? '#2f2f2f' : '#e8e8e9',
-  symbolColor: theme === 'dark' ? '#ffffff' : '#1a1c1f',
-  height: TITLE_BAR_HEIGHT
-})
-
-const windowBackground = (theme: TitleBarTheme): string =>
-  theme === 'dark' ? '#181818' : '#ffffff'
+// The panel is content-sized, so this cap is what decides whether a screen fits
+// or scrolls. 680 was set for the old windowed layout; Settings → advanced is
+// ~900px of content and was scrolling inside a window with room to spare.
+const MAX_CONTENT_HEIGHT = 900
 
 let appIsQuitting = false
 app.on('before-quit', () => {
@@ -35,8 +26,13 @@ app.on('before-quit', () => {
 
 export function createWindow(options: CreateWindowOptions = {}): void {
   const showOnReady = options.showOnReady ?? true
-  const initialTheme: TitleBarTheme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
   logger().info('[window] creating main window')
+  // The window is a floating panel: no native frame, no title strip, a fully
+  // transparent backing. The renderer draws the rounded surface, its shadow and
+  // its own minimise/close controls (components/shell/WindowControls.tsx), and
+  // owns the per-theme colour — so there is nothing theme-dependent left here.
+  // Transparent windows get no native shadow or corner rounding on Windows;
+  // both come from CSS (#root in assets/index.css).
   const mainWindow = new BrowserWindow({
     width: DEFAULT_CONTENT_WIDTH,
     height: DEFAULT_CONTENT_HEIGHT,
@@ -45,9 +41,13 @@ export function createWindow(options: CreateWindowOptions = {}): void {
     useContentSize: true,
     show: false,
     autoHideMenuBar: true,
-    titleBarStyle: 'hidden',
-    titleBarOverlay: titleBarOverlay(initialTheme),
-    backgroundColor: windowBackground(initialTheme),
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    // A frameless panel has no maximise control, and Windows would otherwise
+    // maximise it on a double-click anywhere in the drag region.
+    maximizable: false,
+    fullscreenable: false,
     icon: loadWindowIcon(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.mjs'),
@@ -113,7 +113,8 @@ export function registerWindowSizingIpc(): void {
     const display = screen.getDisplayMatching(previousBounds)
     const availableHeight = Math.max(
       MIN_CONTENT_HEIGHT,
-      display.workArea.height - 48
+      // Leave room for the taskbar and the panel's shadow margin at both ends.
+      display.workArea.height - 96
     )
     const nextHeight = Math.round(
       Math.min(MAX_CONTENT_HEIGHT, availableHeight, Math.max(MIN_CONTENT_HEIGHT, requestedHeight))
@@ -138,12 +139,19 @@ export function registerWindowSizingIpc(): void {
     targetWindow.setPosition(nextX, nextY)
   })
 
-  ipcMain.on('window:set-titlebar-theme', (event, theme: TitleBarTheme) => {
-    if (theme !== 'light' && theme !== 'dark') return
+  // The panel's own minimise and close buttons. Close goes through
+  // BrowserWindow.close() so it hits the same 'close' handler as Alt+F4 and the
+  // taskbar: hide to tray unless the app is quitting. Quit semantics unchanged.
+  ipcMain.on('window:minimize', (event) => {
     const targetWindow = BrowserWindow.fromWebContents(event.sender)
     if (!targetWindow || targetWindow.isDestroyed()) return
-    targetWindow.setTitleBarOverlay(titleBarOverlay(theme))
-    targetWindow.setBackgroundColor(windowBackground(theme))
+    targetWindow.minimize()
+  })
+
+  ipcMain.on('window:close', (event) => {
+    const targetWindow = BrowserWindow.fromWebContents(event.sender)
+    if (!targetWindow || targetWindow.isDestroyed()) return
+    targetWindow.close()
   })
 }
 

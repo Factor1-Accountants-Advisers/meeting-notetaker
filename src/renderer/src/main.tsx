@@ -9,7 +9,9 @@ async function render(): Promise<void> {
   const Root =
     import.meta.env.DEV && import.meta.env.MODE === 'ui-preview'
       ? (await import('./PreviewApp')).PreviewApp
-      : App
+      : import.meta.env.DEV && import.meta.env.MODE === 'ui-states'
+        ? (await import('./PreviewStates')).PreviewStates
+        : App
 
   ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
     <React.StrictMode>

@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { AudioWaveform, ShieldCheck } from 'lucide-react'
+import { Spinner } from '../components/ui/Spinner'
+import { AuthFrame } from '../components/shell/AuthFrame'
 
 export interface User {
   name: string
@@ -49,51 +51,60 @@ export function LoginScreen({ onSignedIn }: Props): JSX.Element {
   }
 
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-5 bg-page px-6">
-      <div className="flex flex-col items-center gap-2">
-        <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-bg-info text-content-info">
-          <AudioWaveform size={24} strokeWidth={1.75} />
-        </span>
-        <h1 className="text-[22px] font-medium text-content-primary">Meeting Notetaker</h1>
-        <p className="text-[12px] text-content-tertiary">Factor1 Accountants &amp; Advisers</p>
-      </div>
-
-      <div className="w-full max-w-[360px] rounded-lg border-[0.5px] border-edge-tertiary bg-bg-primary p-5">
-        {checking ? (
-          <div className="flex flex-col items-center gap-2 py-3">
-            <span className="h-5 w-5 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" />
-            <span className="text-[13px] text-content-secondary">Checking authorisation…</span>
+    <AuthFrame>
+      <div className="flex w-full max-w-[380px] flex-col items-center gap-5">
+        <div className="flex flex-col items-center gap-2.5">
+          <span className="flex h-12 w-12 items-center justify-center rounded-[14px] bg-brand-navy text-white">
+            <AudioWaveform size={24} strokeWidth={1.75} />
+          </span>
+          <div className="flex flex-col items-center gap-0.5">
+            <h1 className="m-0 text-[22px] font-medium leading-tight text-content-primary">
+              Meeting Notetaker
+            </h1>
+            <p className="m-0 text-[12px] text-content-tertiary">Factor1 Accountants &amp; Advisers</p>
           </div>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={signIn}
-              className="flex w-full items-center justify-center gap-2.5 rounded-md border-[0.5px] border-edge-secondary py-2.5 text-[14px] text-content-primary transition-colors hover:bg-bg-secondary"
-            >
-              <MicrosoftLogo />
-              Sign in with Microsoft
-            </button>
-            <p className="mb-0 mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-content-tertiary">
-              <ShieldCheck size={13} strokeWidth={1.75} className="mt-px shrink-0" />
-              Authorised Factor1 staff only. Meetings routinely contain confidential client
-              information — access is checked on every sign-in.
-            </p>
-            {error && (
-              <p className="mb-0 mt-3 rounded-md border-[0.5px] border-edge-danger bg-bg-danger px-3 py-2 text-[11px] leading-relaxed text-content-danger">
-                {error}
+        </div>
+
+        <div className="w-full rounded-card border border-edge-tertiary bg-bg-primary p-5">
+          {checking ? (
+            <div className="flex flex-col items-center gap-2.5 py-3" role="status" aria-live="polite">
+              <Spinner size={20} />
+              <span className="text-[13px] text-content-secondary">Checking authorisation…</span>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={signIn}
+                className="ui-control flex h-10 w-full items-center justify-center gap-2.5 rounded-control border border-edge-secondary bg-bg-secondary text-[14px] text-content-primary hover:bg-bg-tertiary"
+              >
+                <MicrosoftLogo />
+                Sign in with Microsoft
+              </button>
+              <p className="mb-0 mt-3.5 flex items-start gap-1.5 text-[12px] leading-relaxed text-content-tertiary">
+                <ShieldCheck size={14} strokeWidth={1.75} className="mt-0.5 shrink-0" />
+                Authorised Factor1 staff only. Meetings routinely contain confidential client
+                information — access is checked on every sign-in.
               </p>
-            )}
-          </>
-        )}
+              {error && (
+                <p
+                  role="alert"
+                  className="mb-0 mt-3 rounded-control border border-edge-danger bg-bg-danger px-3 py-2 text-[12px] leading-relaxed text-content-danger"
+                >
+                  {error}
+                </p>
+              )}
+            </>
+          )}
+        </div>
       </div>
-    </div>
+    </AuthFrame>
   )
 }
 
 function MicrosoftLogo(): JSX.Element {
   return (
-    <svg width="15" height="15" viewBox="0 0 21 21" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 21 21" aria-hidden="true">
       <rect x="0" y="0" width="10" height="10" fill="#f25022" />
       <rect x="11" y="0" width="10" height="10" fill="#7fba00" />
       <rect x="0" y="11" width="10" height="10" fill="#00a4ef" />

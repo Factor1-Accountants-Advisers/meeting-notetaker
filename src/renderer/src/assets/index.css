@@ -6,10 +6,13 @@
   /* Brand */
   --brand-navy: color-mix(in srgb, #1f3864 72%, var(--color-text-primary));
   --brand-blue: color-mix(in srgb, #2e75b6 78%, var(--color-text-primary));
-  /* Surfaces */
-  --color-background-primary: rgba(26, 28, 31, 0.05);
-  --color-background-secondary: rgba(255, 255, 255, 0.96);
-  --color-background-tertiary: #f1f2f3;
+  /* Surfaces. Hierarchy, light: white panel > faint grey lift (cards) > grey
+     fields with a visible border (also the hover fill on the white panel and
+     popovers) > darker grey hover on fields. Fields and hover are opaque; the
+     lift stays a tint so it still reads on the coloured notice cards. */
+  --color-background-primary: rgba(26, 28, 31, 0.04);
+  --color-background-secondary: #f3f4f5;
+  --color-background-tertiary: #e7e9eb;
   --color-background-chrome: rgba(26, 28, 31, 0.1);
   --color-background-popover: #ffffff;
   --color-background-info: #e5f2ff;
@@ -18,15 +21,16 @@
   --color-background-success: #eaf3de;
   /* Text */
   --color-text-primary: #1a1c1f;
-  --color-text-secondary: rgba(26, 28, 31, 0.64);
-  --color-text-tertiary: rgba(26, 28, 31, 0.49);
+  /* Tertiary was 0.49 (~3.4:1 on white); 0.6 clears 4.5:1 for 12px hints. */
+  --color-text-secondary: rgba(26, 28, 31, 0.72);
+  --color-text-tertiary: rgba(26, 28, 31, 0.6);
   --color-text-info: #339cff;
   --color-text-danger: #a32d2d;
   --color-text-warning: #854f0b;
   --color-text-success: #3b6d11;
   /* Borders */
-  --color-border-tertiary: rgba(26, 28, 31, 0.08);
-  --color-border-secondary: rgba(26, 28, 31, 0.12);
+  --color-border-tertiary: rgba(26, 28, 31, 0.13);
+  --color-border-secondary: rgba(26, 28, 31, 0.18);
   --color-border-info: #339cff;
   --color-border-danger: #e24b4a;
   --color-border-success: #639922;
@@ -41,6 +45,7 @@
   --border-radius-lg: 12px;
   --border-radius-control: 12px;
   --border-radius-card: 20px;
+  --border-radius-panel: 16px;
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-size-base: 14px;
   --font-size-small: 12px;
@@ -48,30 +53,44 @@
   --font-size-h1: 24px;
   --font-size-h2: 20px;
   --font-size-h3: 18px;
+  /* The panel surface: #root, the rounded floating panel. The window behind it
+     is transparent (src/main/window.ts), so this is the only fill the user sees
+     and it must be an opaque colour in both themes. */
   --page-bg: #ffffff;
+  --panel-edge: rgba(26, 28, 31, 0.14);
+  --panel-shadow: 0 4px 6px rgba(0, 0, 0, 0.16);
+  /* Transparent margin around the panel so its shadow is not clipped by the
+     window bounds. Must equal PANEL_INSET in components/shell/AppShell.tsx. */
+  --panel-inset: 8px;
   --color-background-muted: rgba(26, 28, 31, 0.1);
-  --color-background-modal: color-mix(in srgb, var(--page-bg) 96%, var(--color-text-primary));
+  /* Modal scrim, not a fill: a translucent wash so the panel stays legible under
+     the dialog. It was page-96% opaque, which blanked the screen behind it. */
+  --color-background-modal: rgba(26, 28, 31, 0.22);
 }
 
 .dark {
-  --color-background-primary: rgba(255, 255, 255, 0.05);
-  --color-background-secondary: rgba(54, 54, 54, 0.96);
-  --color-background-tertiary: #424242;
+  /* Hierarchy, dark: near-black panel > lighter lift (cards) > lighter fields >
+     lighter still on hover. Each step is opaque or a tint over an opaque panel. */
+  --color-background-primary: rgba(255, 255, 255, 0.055);
+  --color-background-secondary: #323336;
+  --color-background-tertiary: #3d3e42;
   --color-background-chrome: rgba(255, 255, 255, 0.1);
-  --color-background-popover: #2d2d2d;
+  --color-background-popover: #28292c;
   --color-background-info: #0d273f;
   --color-background-danger: rgba(250, 66, 62, 0.12);
   --color-background-warning: rgba(255, 133, 73, 0.12);
   --color-background-success: rgba(64, 201, 119, 0.12);
   --color-text-primary: #ffffff;
-  --color-text-secondary: rgba(255, 255, 255, 0.64);
-  --color-text-tertiary: rgba(255, 255, 255, 0.5);
+  /* Secondary/tertiary carry hints and metadata. 0.64/0.55 left 12px hints at
+     roughly 4.2:1 on the panel, under the 4.5:1 body-text bar, so both step up. */
+  --color-text-secondary: rgba(255, 255, 255, 0.78);
+  --color-text-tertiary: rgba(255, 255, 255, 0.64);
   --color-text-info: #83c3ff;
   --color-text-danger: #fa423e;
   --color-text-warning: #ff8549;
   --color-text-success: #40c977;
-  --color-border-tertiary: rgba(255, 255, 255, 0.082);
-  --color-border-secondary: rgba(255, 255, 255, 0.12);
+  --color-border-tertiary: rgba(255, 255, 255, 0.1);
+  --color-border-secondary: rgba(255, 255, 255, 0.16);
   --color-border-info: rgba(131, 195, 255, 0.76);
   --color-border-danger: rgba(250, 66, 62, 0.72);
   --color-border-success: rgba(64, 201, 119, 0.72);
@@ -79,8 +98,13 @@
   --color-button-primary-text: #0d0d0d;
   --color-button-primary-hover: rgba(255, 255, 255, 0.8);
   --color-status-ok: color-mix(in srgb, #f59a56 58%, var(--color-text-primary));
-  --page-bg: #181818;
+  --page-bg: #1e1f21;
+  --panel-edge: rgba(255, 255, 255, 0.12);
+  --panel-shadow: 0 4px 8px rgba(0, 0, 0, 0.45);
   --color-background-muted: rgba(255, 255, 255, 0.1);
+  /* Dark scrim: a black wash reads as "behind the dialog" on a near-black panel,
+     where the light theme's dark-grey wash would barely register. */
+  --color-background-modal: rgba(0, 0, 0, 0.5);
 }
 
 html,
@@ -89,16 +113,82 @@ body,
   height: 100%;
 }
 
+/* The window is transparent; html and body must be too, or the corners and the
+   shadow margin around the panel paint as a square. */
+html {
+  background: transparent;
+}
+
 body {
   margin: 0;
+  padding: var(--panel-inset);
   font-family: var(--font-sans);
   font-size: var(--font-size-base);
   font-weight: 400;
   line-height: 1.5;
   color: var(--color-text-primary);
-  background: var(--page-bg);
+  background: transparent;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+/*
+ * The floating panel. Every screen — boot, sign-in, enrolment gate, and the
+ * app shell — renders inside #root, so they all sit on the same rounded
+ * surface. Opaque per theme by design: no backdrop-filter, so there is nothing
+ * to degrade when it is unsupported.
+ *
+ * `contain: paint` clips the panel's contents to its rounded edge AND makes it
+ * the containing block for `position: fixed` descendants, so full-window modal
+ * backdrops cover the panel rather than the transparent shadow margin.
+ */
+#root {
+  position: relative;
+  overflow: hidden;
+  contain: paint;
+  background: var(--page-bg);
+  border: 1px solid var(--panel-edge);
+  border-radius: var(--border-radius-panel);
+  box-shadow: var(--panel-shadow);
+  /* The whole panel moves the window. Interactive elements opt out below. */
+  -webkit-app-region: drag;
+}
+
+button,
+a,
+input,
+textarea,
+select,
+label,
+summary,
+[role='button'],
+[role='menu'],
+[role='listbox'],
+[role='option'],
+[role='dialog'],
+[contenteditable='true'],
+[data-no-drag],
+.ui-popover,
+.ui-backdrop {
+  -webkit-app-region: no-drag;
+}
+
+/*
+ * Drag regions swallow mouse input at the OS level, so the renderer never sees
+ * it. While a menu or modal is open, give the whole panel back to the page so
+ * click-outside-to-close (SelectMenu, AttendeePicker) keeps working.
+ */
+#root:has(.ui-popover, .ui-backdrop) {
+  -webkit-app-region: no-drag;
+}
+
+/*
+ * A scrolling content area cannot be a drag region: its scrollbar would move
+ * the window instead of the content. AppShell sets data-scrolls while its
+ * content overflows; the panel's top row stays draggable throughout.
+ */
+[data-scrolls] {
+  -webkit-app-region: no-drag;
 }
 
 h1,
@@ -112,27 +202,6 @@ h3 {
 
 svg.lucide {
   stroke-width: 1.6;
-}
-
-/*
- * Electron's native minimize/maximize/close buttons occupy the right side of
- * this same 40px title bar. The CSS environment variables keep our Settings
- * and avatar controls immediately to their left; 150px is a safe Windows
- * fallback before the overlay geometry becomes available.
- */
-.mn-topbar {
-  -webkit-app-region: drag;
-  padding-right: max(
-    150px,
-    calc(
-      100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px
-    )
-  );
-}
-
-.mn-topbar button,
-.mn-topbar [data-no-drag] {
-  -webkit-app-region: no-drag;
 }
 
 /* Thin flat scrollbars to match the surface design. */
@@ -213,6 +282,59 @@ svg.lucide {
 
 .ui-control:active:not(:disabled) {
   transform: scale(0.985);
+}
+
+/* Wizard step transition: a short lift and fade on every step change. Keyed on
+   the step, so the element remounts and the animation replays. */
+@keyframes mn-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mn-step {
+  animation: mn-step-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Success mark: the tick settles with a small overshoot, once. */
+@keyframes mn-check-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.mn-check {
+  animation: mn-check-in 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* A single expanding ring behind it — the only "celebration" on the screen. */
+@keyframes mn-ring-out {
+  from {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+.mn-ring {
+  animation: mn-ring-out 900ms ease-out 160ms both;
 }
 
 @media (prefers-reduced-motion: reduce) {

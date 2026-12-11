@@ -1,3 +1,6 @@
+import { Spinner } from './ui/Spinner'
+import { AuthFrame } from './shell/AuthFrame'
+
 /**
  * Staff voiceprint gate screen (IN-379). FD-2265: each failure names its real
  * cause — a lost Microsoft sign-in was previously headed "Voiceprint required",
@@ -20,6 +23,12 @@ interface Props {
   onSignOut: () => void
   signingIn?: boolean
   signInError?: string | null
+  /**
+   * "not-enrolled" only. The enrolment wizard normally opens over this screen by
+   * itself, so this is a safety net: without it the state offers nothing but
+   * "Sign out", and a user whose wizard failed to mount has no way forward.
+   */
+  onSetUpVoiceprint?: () => void
 }
 
 const NO_REENROL = 'You don’t need to record a new voiceprint.'
@@ -27,9 +36,9 @@ const LOAD_FAILED_FALLBACK =
   'Could not load your staff enrollment record. Check that the backend is running, then try again.'
 
 const PRIMARY_BUTTON =
-  'rounded-md border-[0.5px] border-edge-info bg-bg-info px-3 py-2 text-[13px] text-content-info hover:opacity-90 disabled:opacity-60'
+  'ui-control h-9 rounded-control bg-[var(--color-button-primary)] px-4 text-[14px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-60'
 const SECONDARY_BUTTON =
-  'rounded-md border-[0.5px] border-edge-secondary px-3 py-2 text-[13px] text-content-primary hover:bg-bg-secondary'
+  'ui-control h-9 rounded-control border border-edge-secondary px-4 text-[14px] text-content-primary hover:bg-bg-secondary'
 
 function copyFor(view: GateView): { heading: string; body: string } {
   switch (view.kind) {
@@ -65,40 +74,60 @@ export function EnrolmentGateScreen({
   onRetry,
   onSignOut,
   signingIn = false,
-  signInError = null
+  signInError = null,
+  onSetUpVoiceprint
 }: Props): JSX.Element {
   const { heading, body } = copyFor(view)
-  const failed = view.kind === 'central-unavailable' || view.kind === 'load-failed'
+  // Two different failures, two different weights. A service that cannot be
+  // reached is a warning the user can retry; a record that will not load is an
+  // error. Previously both were painted in the danger colour, which made
+  // "check your connection" read like something had broken permanently.
+  const tone = view.kind === 'load-failed' ? 'danger' : view.kind === 'central-unavailable' ? 'warning' : null
   return (
-    <div className="w-full max-w-[520px] rounded-lg border-[0.5px] border-edge-secondary bg-bg-primary p-5 text-center">
-      <h1 className="m-0 text-[18px] font-medium text-content-primary">{heading}</h1>
-      <p
-        className={
-          failed
-            ? 'mb-0 mt-4 rounded-md border-[0.5px] border-edge-danger bg-bg-danger px-3 py-2 text-[12px] leading-relaxed text-content-danger'
-            : 'mx-auto mb-0 mt-2 max-w-[420px] text-[12px] leading-relaxed text-content-tertiary'
-        }
-      >
-        {body}
-      </p>
-      {view.kind === 'checking' && (
-        <p className="mb-0 mt-4 flex items-center justify-center gap-2 text-[13px] text-content-secondary">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" />
-          Loading your enrollment status…
+    <AuthFrame>
+      <div className="w-full max-w-[440px] rounded-card border border-edge-tertiary bg-bg-primary p-6 text-center">
+        <h1 className="m-0 text-[20px] font-medium leading-tight text-content-primary">{heading}</h1>
+        <p
+          className={
+            tone === 'danger'
+              ? 'mb-0 mt-4 rounded-control border border-edge-danger bg-bg-danger px-3 py-2 text-[12px] leading-relaxed text-content-danger'
+              : tone === 'warning'
+                ? 'mb-0 mt-4 rounded-control border border-edge-warning bg-bg-warning px-3 py-2 text-[12px] leading-relaxed text-content-warning'
+                : 'mx-auto mb-0 mt-2.5 max-w-[400px] text-[13px] leading-relaxed text-content-secondary'
+          }
+        >
+          {body}
         </p>
-      )}
-      {view.kind === 'sign-in-required' && signInError && (
-        <p className="mb-0 mt-4 rounded-md border-[0.5px] border-edge-danger bg-bg-danger px-3 py-2 text-[12px] leading-relaxed text-content-danger">
-          {signInError}
-        </p>
-      )}
-      <div className="mt-4 flex items-center justify-center gap-2">
+        {view.kind === 'checking' && (
+          <p
+            className="mb-0 mt-4 flex items-center justify-center gap-2 text-[13px] text-content-secondary"
+            role="status"
+            aria-live="polite"
+          >
+            <Spinner size={16} />
+            Loading your enrollment status…
+          </p>
+        )}
+        {view.kind === 'sign-in-required' && signInError && (
+          <p
+            role="alert"
+            className="mb-0 mt-4 rounded-control border border-edge-danger bg-bg-danger px-3 py-2 text-[12px] leading-relaxed text-content-danger"
+          >
+            {signInError}
+          </p>
+        )}
+        <div className="mt-5 flex items-center justify-center gap-2">
         {view.kind === 'sign-in-required' && (
           <button type="button" disabled={signingIn} onClick={onSignIn} className={PRIMARY_BUTTON}>
             {signingIn ? 'Signing in…' : 'Sign in again'}
           </button>
         )}
-        {failed && (
+        {view.kind === 'not-enrolled' && onSetUpVoiceprint && (
+          <button type="button" onClick={onSetUpVoiceprint} className={PRIMARY_BUTTON}>
+            Set up voiceprint
+          </button>
+        )}
+        {tone !== null && (
           <button type="button" onClick={onRetry} className={PRIMARY_BUTTON}>
             Try again
           </button>
@@ -106,7 +135,8 @@ export function EnrolmentGateScreen({
         <button type="button" onClick={onSignOut} className={SECONDARY_BUTTON}>
           Sign out
         </button>
+        </div>
       </div>
-    </div>
+    </AuthFrame>
   )
 }
