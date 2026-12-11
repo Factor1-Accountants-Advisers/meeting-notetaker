@@ -96,6 +96,7 @@ function showNotification(call: PromptedTeamsCall, log: TeamsCallRuntimeLog): vo
             silent: true
           })
     promptNotification.show()
+    log.info('[teams-call] initial recording prompt requested')
   } catch (error) {
     promptNotification = null
     log.warn('[teams-call] prompt notification failed', {
@@ -118,6 +119,7 @@ export function configureTeamsCallRuntime(options: TeamsCallRuntimeOptions | nul
         isRecordingPaused: options.isRecordingPaused,
         isReady: options.isReady,
         actions: {
+          diagnostic: (event) => options.log.info('[teams-call] detector transition', event),
           showPrompt: (call) => showNotification(call, options.log),
           closePrompt: closeNotification,
           start: options.start,
@@ -159,6 +161,10 @@ export function answerTeamsCallUncertainty(
 ): boolean {
   if (!callNonce || !decisionNonce || core?.getCurrentCall()?.nonce !== callNonce) return false
   return core.respondToUncertainty(decisionNonce, answer)
+}
+
+export function allowsPendingTeamsStart(nonce: string): boolean {
+  return core?.allowsPendingStart(nonce) === true
 }
 
 export function acceptTeamsCall(nonce: string | null | undefined): boolean {
