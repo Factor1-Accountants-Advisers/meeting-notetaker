@@ -7,7 +7,6 @@ import {
   ChevronRight,
   CircleCheck,
   Fingerprint,
-  Loader2,
   LogOut,
   MessageSquareWarning,
   Send,
@@ -15,6 +14,7 @@ import {
   X
 } from 'lucide-react'
 import { Card } from '@renderer/components/ui/Card'
+import { Spinner } from '@renderer/components/ui/Spinner'
 import { SelectMenu, type SelectOption } from '@renderer/components/ui/SelectMenu'
 import { loadPrefs, savePrefs } from '@renderer/lib/prefs'
 import type { Theme } from '@renderer/lib/theme'
@@ -576,15 +576,7 @@ function ReportProblemModal({
                 onClick={onSend}
                 className="ui-control flex min-h-7 items-center justify-center gap-1 rounded-control bg-[var(--color-button-primary)] px-2 text-[14px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {sending ? (
-                  <Loader2
-                    size={15}
-                    strokeWidth={1.75}
-                    className="animate-spin motion-reduce:animate-none"
-                  />
-                ) : (
-                  <Send size={15} strokeWidth={1.75} />
-                )}
+                {sending ? <Spinner size={15} tone="inherit" /> : <Send size={15} strokeWidth={1.75} />}
                 {sending ? 'Sending…' : 'Send report'}
               </button>
             </div>

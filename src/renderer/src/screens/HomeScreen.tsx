@@ -10,6 +10,7 @@ import {
   Users,
   XCircle
 } from 'lucide-react'
+import { Spinner } from '@renderer/components/ui/Spinner'
 import { Card } from '@renderer/components/ui/Card'
 import {
   AttendeePicker,
@@ -506,7 +507,7 @@ function PostCaptureNotice({
     ) : awaiting ? (
       <Mail size={16} strokeWidth={1.75} />
     ) : (
-      <Loader2 className="animate-spin" size={16} strokeWidth={1.75} />
+      <Spinner size={16} />
     )
   const toneClass =
     notice.state === 'ready'

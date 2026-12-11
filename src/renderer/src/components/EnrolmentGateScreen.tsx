@@ -1,3 +1,5 @@
+import { Spinner } from './ui/Spinner'
+
 /**
  * Staff voiceprint gate screen (IN-379). FD-2265: each failure names its real
  * cause — a lost Microsoft sign-in was previously headed "Voiceprint required",
@@ -83,7 +85,7 @@ export function EnrolmentGateScreen({
       </p>
       {view.kind === 'checking' && (
         <p className="mb-0 mt-4 flex items-center justify-center gap-2 text-[13px] text-content-secondary">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" />
+          <Spinner size={16} />
           Loading your enrollment status…
         </p>
       )}

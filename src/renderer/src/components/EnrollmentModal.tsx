@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, Mic, MicOff, RotateCcw, Square, Upload, X } from 'lucide-react'
 import { Pill } from '@renderer/components/ui/Pill'
+import { Spinner } from '@renderer/components/ui/Spinner'
 import { enrollPerson } from '@renderer/lib/api'
 import {
   analyzeVoiceSample,
@@ -355,7 +356,7 @@ export function EnrollmentModal({ person, onClose, onEnrolled, required = false 
                 >
                   {state === 'saving' ? (
                     <>
-                      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" />
+                      <Spinner size={14} />
                       Creating voiceprint…
                     </>
                   ) : (
@@ -499,13 +500,13 @@ function SamplePage({
 
       {state === 'checking' && (
         <p className="mb-0 flex items-center gap-2 text-[12px] text-content-secondary">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" />
+          <Spinner size={16} />
           Checking sample quality…
         </p>
       )}
       {state === 'saving' && (
         <p className="mb-0 flex items-center gap-2 text-[12px] text-content-secondary">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" />
+          <Spinner size={16} />
           Creating your voiceprint — this can take a minute or two. Keep the app open.
         </p>
       )}

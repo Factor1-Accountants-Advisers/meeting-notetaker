@@ -3,6 +3,7 @@ import { acknowledgeCallEnd, queueCallEnd, replayCallEndOutbox } from './lib/pro
 import { findPromptedCallMeetingId, promptedCallRecoveryAction, resumeApprovedPromptedSharing, withPromptedCallEnded } from './lib/promptedCallRecovery'
 import { shouldHandleAutoStop } from './lib/promptedCallStopGuard'
 import { AppShell } from './components/shell/AppShell'
+import { BootScreen } from './components/shell/BootScreen'
 import { EnrollmentModal } from './components/EnrollmentModal'
 import { HomeScreen, type InviteeResurfacedCard } from './screens/HomeScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
@@ -1130,7 +1131,7 @@ function App(): JSX.Element {
   }, [signedInEmail])
 
   if (!authChecked) {
-    return <div className="flex h-full items-center justify-center bg-page"><span className="h-5 w-5 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" /></div>
+    return <BootScreen />
   }
 
   if (!user) {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { AudioLines, LoaderCircle, Settings } from 'lucide-react'
+import { AudioLines, Settings } from 'lucide-react'
+import { Spinner } from '../ui/Spinner'
 
 interface TopBarProps {
   settingsActive?: boolean
@@ -89,11 +90,7 @@ export function TopBar({
           {recording ? (
             <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--color-button-stop)]" />
           ) : processing ? (
-            <LoaderCircle
-              size={14}
-              strokeWidth={1.75}
-              className="shrink-0 animate-spin motion-reduce:animate-none"
-            />
+            <Spinner size={14} />
           ) : null}
           <span className="min-w-0 truncate">
             {processing ? (

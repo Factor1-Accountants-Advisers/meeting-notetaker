@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { AudioWaveform, ShieldCheck } from 'lucide-react'
+import { Spinner } from '../components/ui/Spinner'
 
 export interface User {
   name: string
@@ -61,7 +62,7 @@ export function LoginScreen({ onSignedIn }: Props): JSX.Element {
       <div className="w-full max-w-[360px] rounded-lg border-[0.5px] border-edge-tertiary bg-bg-primary p-5">
         {checking ? (
           <div className="flex flex-col items-center gap-2 py-3">
-            <span className="h-5 w-5 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" />
+            <Spinner size={20} />
             <span className="text-[13px] text-content-secondary">Checking authorisation…</span>
           </div>
         ) : (
