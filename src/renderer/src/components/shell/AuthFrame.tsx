@@ -78,7 +78,7 @@ export function AuthFrame({ children }: { children: ReactNode }): JSX.Element {
         <WindowControls />
       </div>
       <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-5">
-        <div ref={contentRef} className="ui-enter w-full">
+        <div ref={contentRef} className="ui-enter flex w-full flex-col items-center">
           {children}
           {reserved > 0 && <div aria-hidden="true" style={{ height: reserved }} />}
         </div>
