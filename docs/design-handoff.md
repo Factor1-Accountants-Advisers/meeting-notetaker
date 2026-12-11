@@ -97,21 +97,26 @@ Every screen sits in an app shell:
   cannot be moved or restyled — only their fill, symbol colour and height are
   ours to set — so the strip's fill must equal the resolved page background and
   the band disappears into the canvas. The strip carries exactly two things:
-  the drag region and live recording or processing status. Brand, Settings and
-  the user avatar are **not** in it; they live in the shell footer (below).
-  Empty regions remain draggable; app controls are explicitly non-draggable.
+  the drag region and live recording or processing status. The app's own
+  controls are **not** in it: Settings and the signed-in avatar sit in the
+  capture card's top-right corner (below). Empty regions remain draggable; app
+  controls are explicitly non-draggable.
   See `docs/decisions/2026-12-11-merged-window-chrome.md`.
-- **Shell footer**: a quiet right-aligned row at the bottom of every screen
-  holding the Settings control and the signed-in user's avatar. It is chrome,
-  not content: `AppShell` measures it and adds its height to the compact-window
-  sizing call so nothing is clipped.
-- **No sidebar**: primary navigation is intentionally absent from the compact
-  audio-first workflow.
-- **Content area**: max content width 620px with 16px outer padding. The
-  Electron window measures the active screen and adjusts its content height,
-  with a 320px minimum and 680px cap. Longer views scroll within the window.
+- **No shell footer, no sidebar.** There is no chrome row of our own anywhere:
+  the window is the surface and the content owns the whole area. Primary
+  navigation is intentionally absent from the compact audio-first workflow.
+- **Content area**: no outer padding — the first card runs edge to edge — and a
+  620px maximum width. The Electron window measures the active screen and
+  adjusts its content height, with a 320px minimum and 680px cap. Longer views
+  scroll within the window.
+- **Window surface**: `--page-bg` is `#242424` (dark) / `#f4f4f4` (light), which
+  is exactly what the card tint composites to over the old canvas. The Home
+  capture card therefore uses `Card variant="flat"` (no fill, 16px padding) and
+  reads as the window itself. Any gutter between card and window edge shows up as
+  the black band the merge removed, so keep it at zero.
 - **Card**: translucent `bg-primary`, no default border or shadow, 20px radius,
-  and 12px padding. Use 1px separators inside cards where rows need structure.
+  and 12px padding (`variant="flat"` drops the fill and pads 16px). Use 1px
+  separators inside cards where rows need structure.
 - **Controls**: base text fields and action buttons are 28px high with a 12px
   radius. The custom select trigger is 36px high with an 8px radius; its menu
   chooses above or below based on available space and scrolls long real-device
@@ -123,12 +128,13 @@ Every screen sits in an app shell:
 
 ## Component inventory
 
-- `AppShell` — merged title strip, centered content slot, and the footer that
-  holds Settings and the avatar; no navigation rail
+- `AppShell` — merged title strip plus a full-bleed content slot; no footer, no
+  navigation rail
 - `TopBar` — merged draggable title strip: live recording timer or quiet
   processing detail, and nothing else. Reserves the native-controls area
-- `ShellFooter` — right-aligned Settings control and user avatar, rendered by
-  `AppShell` on every screen
+- `CaptureCard` — `Card variant="flat"`: the window surface itself. Carries
+  Settings and the signed-in avatar in its top-right corner, where the mic mark
+  used to sit; that corner is the only place app-level controls live
 - `CaptureCard` — “Manual capture” eyebrow, meeting title, optional attendee
   disclosure and chips, then equal-width Upload recording and Start recording
   actions

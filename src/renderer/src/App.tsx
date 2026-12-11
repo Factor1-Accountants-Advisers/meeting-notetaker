@@ -2009,8 +2009,6 @@ function App(): JSX.Element {
 
   return (
     <AppShell
-      active={view === 'recording' || view === 'voiceprint-admin' ? null : view}
-      onSelect={navigate}
       recordingState={shellRecordingState}
       statusText={shellStatusText}
       statusDetail={shellStatusDetail}
@@ -2020,7 +2018,6 @@ function App(): JSX.Element {
       onOpenRecording={
         recording && autoRecordingState !== 'processing' ? () => setView('recording') : null
       }
-      userName={user?.name}
     >
       {view === 'recording' && recording && (
         <RecordingScreen
@@ -2050,6 +2047,8 @@ function App(): JSX.Element {
       )}
       {view === 'home' && (
         <HomeScreen
+          onOpenSettings={() => navigate('settings')}
+          userName={user?.name}
           onStartRecording={(title, attendees, durationMinutes) =>
             void startManualRecording(title, attendees, durationMinutes)
           }

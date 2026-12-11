@@ -48,7 +48,9 @@
   --font-size-h1: 24px;
   --font-size-h2: 20px;
   --font-size-h3: 18px;
-  --page-bg: #ffffff;
+  /* The window surface. Equal to what the card tint composites to, so a
+     transparent card reads as the window and no dark band frames the content. */
+  --page-bg: #f4f4f4;
   --color-background-muted: rgba(26, 28, 31, 0.1);
   --color-background-modal: color-mix(in srgb, var(--page-bg) 96%, var(--color-text-primary));
 }
@@ -79,7 +81,7 @@
   --color-button-primary-text: #0d0d0d;
   --color-button-primary-hover: rgba(255, 255, 255, 0.8);
   --color-status-ok: color-mix(in srgb, #f59a56 58%, var(--color-text-primary));
-  --page-bg: #181818;
+  --page-bg: #242424;
   --color-background-muted: rgba(255, 255, 255, 0.1);
 }
 

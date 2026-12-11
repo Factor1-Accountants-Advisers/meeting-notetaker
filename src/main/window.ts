@@ -20,7 +20,10 @@ const TITLE_BAR_HEIGHT = 40
 type TitleBarTheme = 'light' | 'dark'
 
 const windowBackground = (theme: TitleBarTheme): string =>
-  theme === 'dark' ? '#181818' : '#ffffff'
+  // Must stay in step with --page-bg in assets/index.css: the window fill, the
+  // overlay fill and the app surface are one colour, which is what removes the
+  // band at the top and the frame around the card.
+  theme === 'dark' ? '#242424' : '#f4f4f4'
 
 /**
  * Windows paints its minimise/maximise/close glyphs inside this overlay and

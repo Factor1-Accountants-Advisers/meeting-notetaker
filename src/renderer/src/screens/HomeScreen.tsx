@@ -6,11 +6,13 @@ import {
   Loader2,
   Mail,
   Mic,
+  Settings,
   Upload,
   Users,
   XCircle
 } from 'lucide-react'
 import { Spinner } from '@renderer/components/ui/Spinner'
+import { Avatar, initialsOf } from '@renderer/components/ui/Avatar'
 import { Card } from '@renderer/components/ui/Card'
 import {
   AttendeePicker,
@@ -127,6 +129,10 @@ interface HomeProps {
   }[]
   onDismissBlobDeliveryNotice?: (meetingId: string) => void
   onRetryBlobDelivery?: (meetingId: string, title: string) => void
+  /** Settings and the signed-in avatar live in the capture card's top-right
+   *  corner: the window keeps no chrome of its own to hold them. */
+  onOpenSettings?: () => void
+  userName?: string
 }
 
 export function HomeScreen({
@@ -152,7 +158,9 @@ export function HomeScreen({
   onDismissInviteeCard,
   blobDeliveryNotices,
   onDismissBlobDeliveryNotice,
-  onRetryBlobDelivery
+  onRetryBlobDelivery,
+  onOpenSettings,
+  userName
 }: HomeProps): JSX.Element {
   const { data: staff, offline } = useLive(
     previewMode ? async () => sampleStaff : fetchPeople,
@@ -212,6 +220,8 @@ export function HomeScreen({
         recordingActive={recordingState !== undefined && recordingState !== 'idle'}
         people={staff}
         directoryUnavailable={offline}
+        onOpenSettings={onOpenSettings}
+        userName={userName}
       />
     </div>
   )
@@ -598,7 +608,9 @@ function CaptureCard({
   onUpload,
   recordingActive = false,
   people,
-  directoryUnavailable
+  directoryUnavailable,
+  onOpenSettings,
+  userName
 }: {
   onStart: (title: string, attendees: ManualAttendee[], durationMinutes: number) => void
   onUpload: (title: string, file: File, attendees: ManualAttendee[]) => void
@@ -606,6 +618,8 @@ function CaptureCard({
   recordingActive?: boolean
   people: StaffMember[]
   directoryUnavailable: boolean
+  onOpenSettings?: () => void
+  userName?: string
 }): JSX.Element {
   const [title, setTitle] = useState('')
   const [durationText, setDurationText] = useState(String(ADHOC_DURATION_DEFAULT_MINUTES))
@@ -615,13 +629,30 @@ function CaptureCard({
   const canUpload = hasTitle && !recordingActive
 
   return (
-    <Card>
+    <Card variant="flat">
       <div className="mb-3.5 flex items-start justify-between gap-4">
         <div>
           <p className="mb-0.5 mt-0 text-[12px] text-content-tertiary">Manual capture</p>
           <h2 className="m-0 text-[20px] font-medium text-content-primary">New meeting</h2>
         </div>
-        <Mic size={16} className="mt-0.5 text-content-secondary" aria-hidden="true" />
+        {/* The window keeps no chrome of its own, so the two app-level controls
+            sit where the mic mark used to: top-right of the card. */}
+        <div className="flex items-center gap-1.5">
+          {onOpenSettings ? (
+            <button
+              type="button"
+              title="Settings"
+              aria-label="Open settings"
+              onClick={onOpenSettings}
+              className="ui-control flex h-7 w-7 items-center justify-center rounded-md text-content-tertiary hover:bg-bg-secondary hover:text-content-secondary"
+            >
+              <Settings size={16} strokeWidth={1.75} />
+            </button>
+          ) : null}
+          <span title={userName ?? 'Signed-in user'}>
+            <Avatar initials={initialsOf(userName)} tone="brand" />
+          </span>
+        </div>
       </div>
       <label
         htmlFor="meeting-title"

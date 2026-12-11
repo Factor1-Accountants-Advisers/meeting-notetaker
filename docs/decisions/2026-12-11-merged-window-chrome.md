@@ -27,12 +27,17 @@ available at any cost short of abandoning the overlay entirely.
 
 1. Set the overlay fill to the resolved canvas colour, so the strip stops
    painting a band. Native glyphs and their symbol colour are unchanged.
-2. Move the app's own controls out of the strip: Settings and the avatar now
-   live in a quiet right-aligned shell footer, present on every screen.
+2. Move the app's own controls out of the strip entirely: Settings and the
+   signed-in avatar take the capture card's top-right corner, replacing the
+   decorative mic mark that used to sit there. There is no footer.
 3. Keep the strip for exactly two things: the drag region, and live recording
    or processing status.
 4. Keep `titleBarStyle: 'hidden'` with `titleBarOverlay`; do **not** move to
    `frame: false`.
+5. Set the window surface (`--page-bg` and `windowBackground()`) to the colour
+   the card tint composites to (`#242424` dark, `#f4f4f4` light). The Home card
+   then renders as `Card variant="flat"` and runs edge to edge, so the window
+   reads as one surface with no framing band and no gutter.
 
 ## Consequences
 
@@ -41,11 +46,17 @@ available at any cost short of abandoning the overlay entirely.
   native frame and its buttons.
 - A 40px strip remains at the top of the window and remains non-content area.
   Hiding it completely would require `frame: false` and hand-drawn controls.
-- The footer adds ~36px of chrome at the bottom. `AppShell` measures it and adds
-  its height to the compact-window IPC call, so auto-sizing stays exact; adding
-  a footer-height guess to `setCompactWindowHeight` would silently clip content.
-- Settings is now reachable from every screen via the footer, so the title bar
-  no longer needs a home affordance. `onOpenHome` was removed from `TopBar`.
+- There is no footer and no gutter, so nothing has to be added to the compact
+  window sizing call beyond the title strip and the content itself. Adding a
+  chrome row later would need its height added explicitly or the window would
+  open that much too short.
+- Settings is reachable from Home only, via the card's top-right corner.
+  Settings and Recording screens have their own back and stop controls, and an
+  automatic capture routes back to Home when it finishes. If Settings becomes
+  needed mid-recording, that is a new decision, not a regression from this one.
+- The surface colour now appears in two places that must agree: `--page-bg` in
+  `assets/index.css` and `windowBackground()` in `src/main/window.ts`. They are
+  commented as a pair; changing one without the other reintroduces the band.
 - Window colour and symbol colour must still follow the resolved theme; the
   overlay fill is now derived from the same `windowBackground()` helper as the
   window itself, so the two cannot drift.
