@@ -24,4 +24,12 @@ export interface TeamsCallObservation {
   active: boolean | null
   preJoin: boolean
   windowTitles: string[]
+  /** Optional only for older helpers. IDs are opaque and scoped to a helper lifetime. */
+  continuity?: {
+    windows: { id: string; title: string }[]
+    audioIds: string[]
+    /** False when Teams still holds a capture session for the call (for
+     *  example on hold) even though none of them is active. */
+    audioIdle?: boolean
+  }
 }

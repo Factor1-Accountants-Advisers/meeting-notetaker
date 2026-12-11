@@ -270,4 +270,23 @@ assert.equal(
   missingService.stop()
 }
 
+{
+  const child = new FakeChild()
+  const title = 'Équipe 🌏 | Microsoft Teams'
+  const intact: string[] = []
+  const receiver = new AudioEndpointService({
+    helperPath: 'fixture', existsFn: () => true, spawnHelper: () => child, observeTeams: () => true,
+    onTeamsCall: (sample) => intact.push(...sample.windowTitles),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined }
+  })
+  receiver.start()
+  const bytes = Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'teams-call', generation: 1, active: true,
+    preJoin: false, windowTitles: [title], continuity: { windows: [{ title, id: 'a'.repeat(16) }], audioIds: ['b'.repeat(16)] } }) + '\n')
+  const split = bytes.indexOf(Buffer.from('🌏')) + 1
+  child.stdout.write(bytes.subarray(0, split))
+  child.stdout.write(bytes.subarray(split))
+  assert.deepEqual(intact, [title], 'a split UTF-8 title is not an observer failure')
+  receiver.stop()
+}
+
 console.log('audio endpoint service verification passed')

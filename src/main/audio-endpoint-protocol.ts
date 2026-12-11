@@ -75,7 +75,7 @@ export function parseTeamsCallLine(line: string): TeamsCallObservation | null {
   } catch {
     return null
   }
-  if (!isRecord(raw) || !hasExactKeys(raw, TEAMS_CALL_KEYS)) return null
+  if (!isRecord(raw) || !hasExactKeys(raw, 'continuity' in raw ? [...TEAMS_CALL_KEYS, 'continuity'] : TEAMS_CALL_KEYS)) return null
   if (raw.schemaVersion !== 1 || raw.kind !== 'teams-call') return null
   if (
     typeof raw.generation !== 'number' ||
@@ -97,12 +97,39 @@ export function parseTeamsCallLine(line: string): TeamsCallObservation | null {
     return null
   }
 
+  let continuity: TeamsCallObservation['continuity']
+  if ('continuity' in raw) {
+    const value = raw.continuity
+    const isToken = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{16}$/.test(id)
+    const continuityKeys = ['windows', 'audioIds']
+    if (isRecord(value) && 'audioIdle' in value) continuityKeys.push('audioIdle')
+    if (!isRecord(value) || !hasExactKeys(value, continuityKeys) ||
+        ('audioIdle' in value && typeof value.audioIdle !== 'boolean') ||
+        (value.audioIdle === true && raw.active === true) ||
+        !Array.isArray(value.windows) || value.windows.length > MAX_TEAMS_WINDOW_TITLES ||
+        !Array.isArray(value.audioIds) || value.audioIds.length > 16 || !value.audioIds.every(isToken) ||
+        new Set(value.audioIds).size !== value.audioIds.length || (raw.active !== true && value.audioIds.length !== 0)) return null
+    const windows: NonNullable<TeamsCallObservation['continuity']>['windows'] = []
+    for (const entry of value.windows) {
+      if (!isRecord(entry) || !hasExactKeys(entry, ['id', 'title']) || !isToken(entry.id) ||
+          typeof entry.title !== 'string' || !raw.windowTitles.includes(entry.title)) return null
+      windows.push({ id: entry.id, title: entry.title })
+    }
+    if (new Set(windows.map(({ id }) => id)).size !== windows.length ||
+        new Set(windows.map(({ title }) => title)).size !== new Set(raw.windowTitles).size) return null
+    continuity = {
+      windows,
+      audioIds: value.audioIds,
+      ...(value.audioIdle === true ? { audioIdle: true } : {})
+    }
+  }
   return {
     schemaVersion: 1,
     kind: 'teams-call',
     generation: raw.generation,
     active: raw.active,
     preJoin: raw.preJoin,
-    windowTitles: raw.windowTitles
+    windowTitles: raw.windowTitles,
+    ...(continuity ? { continuity } : {})
   }
 }

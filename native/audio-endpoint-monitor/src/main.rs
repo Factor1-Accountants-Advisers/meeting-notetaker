@@ -1,5 +1,7 @@
 use std::{
+    collections::{hash_map::RandomState, HashMap, HashSet},
     ffi::c_void,
+    hash::BuildHasher,
     io::{self, Write},
     path::Path,
     thread,
@@ -8,7 +10,7 @@ use std::{
 
 use notetaker_audio_endpoints::{
     classify_window_process, is_teams_process_basename, AudioEndpoint, AudioEndpointSet,
-    SnapshotEmitter, TeamsCallObservation, TeamsObservationEmitter, WindowProcessIdentity,
+    SnapshotEmitter, TeamsCallObservation, TeamsContinuity, TeamsObservationEmitter, TeamsWindow, WindowProcessIdentity,
 };
 use windows::{
     core::{Interface, Result as WindowsResult, BOOL, BSTR, PWSTR},
@@ -152,16 +154,22 @@ fn process_basename(process_id: u32) -> WindowsResult<String> {
     result
 }
 
-fn scan_active_teams_capture_sessions(enumerator: &IMMDeviceEnumerator) -> (Option<bool>, bool) {
+fn scan_active_teams_capture_sessions(
+    enumerator: &IMMDeviceEnumerator,
+    opaque: &RandomState,
+) -> (Option<bool>, bool, Vec<String>, bool) {
     let devices = match unsafe { enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) } {
         Ok(devices) => devices,
-        Err(_) => return (None, true),
+        Err(_) => return (None, true, Vec::new(), false),
     };
     let count = match unsafe { devices.GetCount() } {
         Ok(count) => count,
-        Err(_) => return (None, true),
+        Err(_) => return (None, true, Vec::new(), false),
     };
     let mut found_teams_session = false;
+    let mut idle_teams_session = false;
+    let mut audio_ids = HashSet::new();
+    let mut identity_failed = false;
     let mut scan_error = false;
 
     for index in 0..count {
@@ -210,6 +218,18 @@ fn scan_active_teams_capture_sessions(enumerator: &IMMDeviceEnumerator) -> (Opti
                 }
             };
             if state != AudioSessionStateActive {
+                // A held/paused session is not call audio, but its existence
+                // still proves Teams is in a call. Errors here are ignored so
+                // this note never changes the fail-closed scan outcome.
+                if let Ok(idle) = session.cast::<IAudioSessionControl2>() {
+                    if let Ok(pid) = unsafe { idle.GetProcessId() } {
+                        if pid != 0 {
+                            if let Ok(basename) = process_basename(pid) {
+                                if is_teams_process_basename(&basename) { idle_teams_session = true; }
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             let session2: IAudioSessionControl2 = match session.cast() {
@@ -232,6 +252,21 @@ fn scan_active_teams_capture_sessions(enumerator: &IMMDeviceEnumerator) -> (Opti
             match process_basename(process_id) {
                 Ok(basename) if is_teams_process_basename(&basename) => {
                     found_teams_session = true;
+                    match unsafe { session2.GetSessionInstanceIdentifier() } {
+                        Ok(identifier) if !identifier.is_null() => {
+                            // Keep raw Core Audio identifiers inside this process;
+                            // only a process-local opaque token crosses the pipe.
+                            let key = unsafe { identifier.to_string() };
+                            unsafe { CoTaskMemFree(Some(identifier.0.cast::<c_void>())) };
+                            match key {
+                                Ok(key) if !key.is_empty() && audio_ids.len() < 16 => {
+                                    audio_ids.insert(format!("{:016x}", opaque.hash_one(("audio", key))));
+                                }
+                                _ => identity_failed = true,
+                            }
+                        }
+                        _ => identity_failed = true,
+                    }
                 }
                 Ok(_) => {}
                 Err(_) => scan_error = true,
@@ -240,11 +275,12 @@ fn scan_active_teams_capture_sessions(enumerator: &IMMDeviceEnumerator) -> (Opti
     }
 
     if found_teams_session {
-        (Some(true), scan_error)
+        let tokens = if scan_error || identity_failed { Vec::new() } else { audio_ids.into_iter().collect() };
+        (Some(true), scan_error, tokens, false)
     } else if scan_error {
-        (None, true)
+        (None, true, Vec::new(), false)
     } else {
-        (Some(false), false)
+        (Some(false), false, Vec::new(), idle_teams_session)
     }
 }
 
@@ -281,8 +317,11 @@ fn snapshot_process_basename(process_id: u32) -> WindowsResult<Option<String>> {
     result
 }
 
+// A window key is valid only over consecutive visible scans. Never correlate a
+// reappearing or replaced HWND solely by its numeric handle or title.
+type WindowKey = (isize, u32, u32);
 struct WindowScan {
-    titles: Vec<String>,
+    windows: Vec<(WindowKey, String)>,
     failed: bool,
     pre_join: bool,
 }
@@ -294,7 +333,8 @@ unsafe extern "system" fn collect_teams_window(window: HWND, context: LPARAM) ->
     }
 
     let mut process_id = 0;
-    if unsafe { GetWindowThreadProcessId(window, Some(&mut process_id)) } == 0 {
+    let thread_id = unsafe { GetWindowThreadProcessId(window, Some(&mut process_id)) };
+    if thread_id == 0 {
         scan.failed = true;
         return BOOL(1);
     }
@@ -307,7 +347,7 @@ unsafe extern "system" fn collect_teams_window(window: HWND, context: LPARAM) ->
         None
     };
     let mut confirmed_id = 0;
-    if unsafe { GetWindowThreadProcessId(window, Some(&mut confirmed_id)) } == 0
+    if unsafe { GetWindowThreadProcessId(window, Some(&mut confirmed_id)) } != thread_id
         || confirmed_id != process_id
     {
         scan.failed = true;
@@ -331,17 +371,18 @@ unsafe extern "system" fn collect_teams_window(window: HWND, context: LPARAM) ->
     if title.to_ascii_lowercase().contains("meeting join") {
         scan.pre_join = true;
     }
-    if scan.titles.len() < MAX_TEAM_WINDOW_TITLES
-        && !scan.titles.iter().any(|existing| existing == &title)
-    {
-        scan.titles.push(title);
+    if scan.windows.len() < MAX_TEAM_WINDOW_TITLES {
+        scan.windows.push(((window.0 as isize, process_id, thread_id), title));
+    } else {
+        // A truncated view is not proof that there is only one call window.
+        scan.failed = true;
     }
     BOOL(1)
 }
 
-fn scan_teams_windows() -> (Vec<String>, bool, bool) {
+fn scan_teams_windows() -> WindowScan {
     let mut scan = WindowScan {
-        titles: Vec::new(),
+        windows: Vec::new(),
         failed: false,
         pre_join: false,
     };
@@ -354,15 +395,43 @@ fn scan_teams_windows() -> (Vec<String>, bool, bool) {
     if result.is_err() {
         scan.failed = true;
     }
-    (scan.titles, scan.failed, scan.pre_join)
+    scan
 }
 
 fn observe_teams_call(
     enumerator: &IMMDeviceEnumerator,
     emitter: &mut TeamsObservationEmitter,
+    opaque: &RandomState,
+    previous_windows: &mut HashMap<WindowKey, String>,
+    window_epoch: &mut u64,
 ) -> TeamsCallObservation {
-    let (active, audio_scan_failed) = scan_active_teams_capture_sessions(enumerator);
-    let (window_titles, window_scan_failed, pre_join) = scan_teams_windows();
+    let (active, audio_scan_failed, mut audio_ids, audio_idle) =
+        scan_active_teams_capture_sessions(enumerator, opaque);
+    let WindowScan { windows: observed, failed: window_scan_failed, pre_join } = scan_teams_windows();
+    // Look up ids in a copy: removals here must not disturb the retained map
+    // when this scan turns out to be incomplete.
+    let mut remaining_windows = previous_windows.clone();
+    let mut next_windows = HashMap::new();
+    let mut window_titles = Vec::new();
+    let mut windows = Vec::new();
+    for (key, title) in observed {
+        let id = remaining_windows.remove(&key).unwrap_or_else(|| {
+            *window_epoch += 1;
+            format!("{:016x}", opaque.hash_one(("window", *window_epoch)))
+        });
+        next_windows.insert(key, id.clone());
+        if !window_titles.contains(&title) { window_titles.push(title.clone()); }
+        windows.push(TeamsWindow { id, title });
+    }
+    // A partial enumeration breaks the continuous-window claim.
+    // A failed scan reports less than the truth. Keep the mappings already
+    // proved so a window that reappears keeps its identity, instead of being
+    // locked out of the rest of the call by one bad scan.
+    if !window_scan_failed {
+        *previous_windows = next_windows;
+    }
+    if window_scan_failed { audio_ids.clear(); }
+    audio_ids.sort_unstable();
     if audio_scan_failed {
         eprintln!("teams audio session observation unavailable");
     }
@@ -372,6 +441,7 @@ fn observe_teams_call(
     let mut observation = emitter.observe_scan(active, window_scan_failed, window_titles);
     // The window scanner also checks titles beyond the bounded output list.
     observation.pre_join |= pre_join;
+    observation.continuity = Some(TeamsContinuity { windows, audio_ids, audio_idle });
     observation
 }
 
@@ -383,6 +453,9 @@ fn run(observe_teams: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut output = stdout.lock();
     let mut emitter = SnapshotEmitter::default();
     let mut teams_emitter = TeamsObservationEmitter::default();
+    let opaque = RandomState::new();
+    let mut windows = HashMap::new();
+    let mut window_epoch = 0;
 
     loop {
         let (endpoints, errors) = read_endpoints(&enumerator);
@@ -395,7 +468,7 @@ fn run(observe_teams: bool) -> Result<(), Box<dyn std::error::Error>> {
             output.flush()?;
         }
         if observe_teams {
-            let observation = observe_teams_call(&enumerator, &mut teams_emitter);
+            let observation = observe_teams_call(&enumerator, &mut teams_emitter, &opaque, &mut windows, &mut window_epoch);
             serde_json::to_writer(&mut output, &observation)?;
             output.write_all(b"\n")?;
             output.flush()?;

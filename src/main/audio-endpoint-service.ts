@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { EventEmitter } from 'node:events'
+import { StringDecoder } from 'node:string_decoder'
 
 import { parseAudioEndpointLine, parseTeamsCallLine } from './audio-endpoint-protocol'
 import type {
@@ -108,6 +109,7 @@ export class AudioEndpointService {
   private teamsHelperGeneration = 0
   private observingTeams = false
   private teamsUnavailableNotified = false
+  private teamsAudioState: 'active' | 'idle' | 'absent' | 'unknown' | null = null
   private stdoutBuffer = ''
   private snapshot: AudioEndpointSnapshot | null = null
   private started = false
@@ -187,8 +189,9 @@ export class AudioEndpointService {
       restartCount: this.restartCount
     })
 
+    const decoder = new StringDecoder('utf8')
     child.stdout.on('data', (chunk: Buffer | string) => {
-      if (this.child === child) this.consumeStdout(String(chunk))
+      if (this.child === child) this.consumeStdout(typeof chunk === 'string' ? chunk : decoder.write(chunk))
     })
     child.stderr.on('data', (chunk: Buffer | string) => {
       const message = String(chunk).trim()
@@ -248,6 +251,23 @@ export class AudioEndpointService {
           const observation = parseTeamsCallLine(trimmed)
           if (observation) {
             if (observation.generation <= this.teamsHelperGeneration) continue
+            if (this.teamsHelperGeneration === 0) {
+              this.options.log.info('[audio-endpoints] Teams heartbeat received', {
+                continuitySupported: observation.continuity !== undefined
+              })
+            }
+            // Diagnostic: Teams reports the same idle audio state for a held
+            // call and for one that ended, which is why no silence timer may
+            // end a recording. Transitions make that visible when it happens.
+            const audioState = observation.active === null
+              ? 'unknown'
+              : observation.active
+                ? 'active'
+                : observation.continuity?.audioIdle === true ? 'idle' : 'absent'
+            if (audioState !== this.teamsAudioState) {
+              this.options.log.info('[audio-endpoints] Teams audio state changed', { state: audioState })
+              this.teamsAudioState = audioState
+            }
             this.teamsHelperGeneration = observation.generation
             this.teamsUnavailableNotified = false
             this.options.onTeamsCall?.(observation)
