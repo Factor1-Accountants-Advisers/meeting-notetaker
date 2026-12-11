@@ -211,6 +211,8 @@ function blobDeliveryNotice(
   }
 }
 
+type LiveRecordingSession = RecordingSession & { recordingKey: string }
+
 function App(): JSX.Element {
   // FD-2265: with an IPC bridge, mn.user is only trusted after main confirms a
   // usable Microsoft sign-in (cold-start effect below). Starting from the
@@ -255,9 +257,10 @@ function App(): JSX.Element {
         : enrolmentStatus.enrolled_locally || currentPerson?.enrollment === 'enrolled')
     : currentPerson?.enrollment === 'enrolled'
   const [view, setView] = useState<View>('home')
-  const [recording, setRecording] = useState<RecordingSession | null>(null)
+  const [recording, setRecording] = useState<LiveRecordingSession | null>(null)
   const [extending, setExtending] = useState(false)
-  const recordingRef = useRef<RecordingSession | null>(null)
+  const recordingRef = useRef<LiveRecordingSession | null>(null)
+  const captureStartingRef = useRef<boolean | string>(false)
   const autoGraphMetadataRef = useRef<GraphMeetingMetadata | null>(null)
   const controlHandlersRef = useRef<{ pause: () => void; resume: () => void; stop: () => void }>({
     pause: () => {},
@@ -683,24 +686,41 @@ function App(): JSX.Element {
   useEffect(() => {
     if (!user || !enrolmentSatisfied || typeof window.api?.onAutoStartRequest !== 'function') return
 
+    // A start that never becomes a recording owns only the draft it just
+    // created; remove that tidy-up candidate rather than leaving an empty one.
+    const discardStartDraft = (meetingId: string | null | undefined): void => {
+      if (meetingId) void deleteMeeting(meetingId).catch(() => undefined)
+    }
+
     const unsubStart = window.api.onAutoStartRequest(async (data) => {
+      if (recordingRef.current || captureStartingRef.current) {
+        if (captureStartingRef.current !== data.attemptId) window.api.notifyRecordingStartFailed(data.attemptId)
+        return
+      }
+      captureStartingRef.current = data.attemptId
       try {
-        if (recordingRef.current) {
-          window.api.notifyRecordingError('Auto-recording skipped because another recording is already active.')
+        if (!await window.api.validateRecordingStart(data.attemptId)) return
+        const graphMetadata = data.metadata ?? null
+        const title = graphMetadata?.title?.trim() || 'Auto-recorded Teams meeting'
+        const created = await createMeeting(title, graphMetadata?.joinWebUrl ?? null, 'online', graphMetadata, [], data.attemptId)
+        const micDeviceId = await resolveMicDeviceId()
+        if (!await window.api.validateRecordingStart(data.attemptId)) {
+          discardStartDraft(created?.id)
           return
         }
-        const graphMetadata = data.metadata ?? null
-        autoGraphMetadataRef.current = graphMetadata
-        const title = graphMetadata?.title?.trim() || 'Auto-recorded Teams meeting'
-        const created = await createMeeting(title, graphMetadata?.joinWebUrl ?? null, 'online', graphMetadata)
-        const status = await capture.start('online', await resolveMicDeviceId(), {
+        const status = await capture.start('online', micDeviceId, {
           title,
           meetingId: created?.id ?? null,
           graphMetadata
         })
-        setCaptureStatus(status)
-        void logDryRun('recording-start')
-        const session: RecordingSession = {
+        if (!status.recording) {
+          // Tidy the draft even if stopping capture throws.
+          discardStartDraft(created?.id)
+          await capture.stop()
+          window.api.notifyRecordingStartFailed(data.attemptId)
+          return
+        }
+        const session: LiveRecordingSession = {
           meetingId: created?.id ?? null,
           recordingKey: data.idempotencyKey,
           title,
@@ -711,12 +731,28 @@ function App(): JSX.Element {
           scheduledEndUtc: data.endTimeUtc || null
         }
         recordingRef.current = session
+        autoGraphMetadataRef.current = graphMetadata
+        if (!await window.api.notifyRecordingStarted(data.attemptId).catch(() => false)) {
+          // Never save or upload audio acquired after the original call lost eligibility.
+          try {
+            await capture.stop()
+            capture.discardCompletedSpill()
+            discardStartDraft(created?.id)
+          } finally {
+            clearRecordingState()
+          }
+          return
+        }
+        if (recordingRef.current !== session || stopFlight.isRunning()) return
+        setCaptureStatus(status)
+        void logDryRun('recording-start')
         setRecording(session)
         setView('recording')
         setAutoRecordingState('recording')
-        window.api.notifyRecordingStarted()
-      } catch (err) {
-        window.api.notifyRecordingError(err instanceof Error ? err.message : String(err))
+      } catch {
+        window.api.notifyRecordingStartFailed(data.attemptId)
+      } finally {
+        captureStartingRef.current = false
       }
     })
 
@@ -739,18 +775,23 @@ function App(): JSX.Element {
       // Read, don't reset: a coalesced request must not flip the option of the
       // run already in flight, and a failed run resets it in the catch below.
       const { deliver } = stopOptsRef.current
+      const session = recordingRef.current
+      if (!session) return
+      let captureEnded = false
+      let discarded = false
       try {
         setAutoRecordingState('processing')
         // Leave the active controls immediately. Capture finalization and upload
         // may take time, but the user should never be left on a dead recording
         // screen after auto-stop (or a manual Stop).
         setView('home')
-        const session = recordingRef.current
-        const meetingId = session?.meetingId ?? null
+        const meetingId = session.meetingId
         const graphMetadata = autoGraphMetadataRef.current
-        const durationSeconds = session ? Math.round(elapsedMs(session) / 1000) : null
+        const durationSeconds = Math.round(elapsedMs(session) / 1000)
         window.api.debugLog('recording stop requested', { meetingId, durationSeconds })
-        const result = await capture.stop(session ? elapsedMs(session) : undefined)
+        const result = await capture.stop(elapsedMs(session))
+        captureEnded = true
+        window.api.notifyCaptureEnded(session.recordingKey)
         const systemSegments =
           result?.systemSegments ??
           (result?.systemBlob ? [{ blob: result.systemBlob, offsetMs: 0 }] : [])
@@ -777,6 +818,7 @@ function App(): JSX.Element {
           // confirmation, so we must report exactly what we did.
           window.api.debugLog('recording discarded as false start', { meetingId, durationSeconds })
           capture.discardCompletedSpill()
+          discarded = true
           if (meetingId) {
             const deleted = await deleteMeeting(meetingId)
             if (!deleted) {
@@ -784,7 +826,7 @@ function App(): JSX.Element {
             }
           }
           clearRecordingState()
-          window.api.notifyRecordingStopped({ discarded: true })
+          window.api.notifyRecordingStopped({ recordingKey: session.recordingKey, discarded })
           return
         }
         if (result) {
@@ -858,8 +900,24 @@ function App(): JSX.Element {
           }
         }
         clearRecordingState()
-        window.api.notifyRecordingStopped()
+        window.api.notifyRecordingStopped({ recordingKey: session.recordingKey })
       } catch (err) {
+        if (captureEnded) {
+          // A finalization error must not put a stopped microphone back in recording state.
+          window.api.debugLog('recording finalization failed after capture ended', { meetingId: session.meetingId })
+          if (session.meetingId && !discarded) {
+            setPostCaptureNotice({
+              state: 'upload_failed',
+              meetingId: session.meetingId,
+              title: session.title,
+              message: 'Recording stopped, but upload could not finish. Check for a saved recording before retrying.',
+              errorCode: null
+            })
+          }
+          clearRecordingState()
+          window.api.notifyRecordingStopped({ recordingKey: session.recordingKey, discarded })
+          return
+        }
         // A failed stop must never leave a stale deliver:false for the next
         // (manual or auto) stop to pick up.
         stopOptsRef.current = { deliver: true }
@@ -1151,7 +1209,21 @@ function App(): JSX.Element {
     manualAttendees: ManualMeetingAttendee[],
     durationMinutes: number
   ): Promise<void> => {
-    if (recordingRef.current) return
+    if (recordingRef.current || captureStartingRef.current) return
+    captureStartingRef.current = true
+    let attemptId: string | null = null
+    try {
+      attemptId = await window.api.beginManualRecording()
+      if (attemptId) await startManualCapture(attemptId, title, manualAttendees, durationMinutes)
+    } finally {
+      if (attemptId) window.api.releaseManualRecordingStart(attemptId)
+      captureStartingRef.current = false
+    }
+  }
+
+  const startManualCapture = async (
+    attemptId: string, title: string, manualAttendees: ManualMeetingAttendee[], durationMinutes: number
+  ): Promise<void> => {
     const startedAt = Date.now()
     // IN-479: the chosen duration gives the ad-hoc recording a scheduled end,
     // arming main's auto-stop + 5-minute reminder and this screen's countdown
@@ -1160,29 +1232,36 @@ function App(): JSX.Element {
     const source = 'online' as const
     const created = await createMeeting(title, null, source, null, manualAttendees)
     const meetingId = created?.id ?? null
-    const status = await capture.start(source, await resolveMicDeviceId(), {
-      title,
-      meetingId,
-      graphMetadata: null
-    })
-    setCaptureStatus(status)
-    void logDryRun('recording-start')
+    const micDeviceId = await resolveMicDeviceId()
+    if (!await window.api.validateManualRecordingStart(attemptId)) {
+      if (created?.id) void deleteMeeting(created.id).catch(() => undefined)
+      return
+    }
+    const status = await capture.start(source, micDeviceId, { title, meetingId, graphMetadata: null })
     if (!status.recording) {
       window.api.debugLog('manual recording could not start', { title, status })
       return
     }
 
     const manualKey = meetingId ?? `manual-${startedAt}`
-    window.api.notifyManualRecordingStarted({
+    const registered = await window.api.notifyManualRecordingStarted(attemptId, {
       eventId: manualKey,
       idempotencyKey: manualKey,
       startTimeUtc: new Date(startedAt).toISOString(),
       endTimeUtc: plannedEndUtc,
       source: 'manual',
       title
-    })
+    }).catch(() => false)
+    if (!registered) {
+      await capture.stop()
+      capture.discardCompletedSpill()
+      if (meetingId) void deleteMeeting(meetingId).catch(() => undefined)
+      return
+    }
+    setCaptureStatus(status)
+    void logDryRun('recording-start')
     autoGraphMetadataRef.current = null
-    const session: RecordingSession = {
+    const session: LiveRecordingSession = {
       meetingId,
       recordingKey: manualKey,
       title,

@@ -11,6 +11,7 @@ import { evaluateHostGate, hostGateLogContext } from './graph/host-gate'
 import { initLogger, logger } from './logger'
 import { registerMediaPermissions } from './media-permissions'
 import {
+  canStartManualRecording,
   cleanupRecordingIpc,
   closeRecordingPausedToast,
   configureCallWatchRegistrarHooks,
@@ -18,22 +19,27 @@ import {
   extendActiveRecordingFromMain,
   extendAutoStop,
   getRecordingStateMachine,
-  handleRendererRecordingError,
   handleRendererStopFailed,
   handleRendererRecordingNotReady,
   handleRendererRecordingReady,
   handleRendererRecordingStarted,
+  handleRendererCaptureEnded,
+  handleRecordingRendererLost,
   handleRendererRecordingStopped,
   hasPendingAutoStart,
   isRendererRecordingReady,
   isRecordingPaused,
+  issueManualStartAttempt,
   playNotificationChime,
   registerManualRecording,
+  releaseManualStartAttempt,
   sendAutoStartRequest,
   sendAutoStopRequest,
   sendTrayRecordingControl,
   setRecordingPaused,
-  showRecordingPausedToast
+  showRecordingPausedToast,
+  validateManualStartAttempt,
+  validatePendingAutoStart
 } from './recording-ipc'
 import { registerRecordingStorageIpc } from './recording-storage'
 import { ensureDefaultAutoLaunchEnabled, isBackgroundLaunch, registerStartupIpc } from './startup'
@@ -68,6 +74,7 @@ import { AudioEndpointService, resolveAudioEndpointHelperPath } from './audio-en
 import { disposeInviteePrompt, inviteePromptToastAnswered, registerInviteePromptIpc } from './invitee-prompt'
 import {
   acceptTeamsCall,
+  allowsPendingTeamsStart,
   answerTeamsCallUncertainty,
   configureTeamsCallRuntime,
   disposeTeamsCallRuntime,
@@ -141,26 +148,44 @@ function registerRecordingIpcHandlers(): void {
     handleRendererRecordingNotReady()
     invalidateTeamsCallTracking()
   })
-  ipcMain.on('recording:started', () => {
+  const validateStart = (attemptId: unknown): boolean => typeof attemptId === 'string' &&
+    validatePendingAutoStart(attemptId, (recording) => {
+      const nonce = (recording.metadata as GraphMeetingMetadata | undefined)?.promptedTeamsCall?.nonce
+      return !nonce || allowsPendingTeamsStart(nonce)
+    })
+  ipcMain.handle('recording:validate-start', (_event, key: unknown) => validateStart(key))
+  ipcMain.handle('recording:started', (_event, key: unknown) => {
+    if (!validateStart(key)) return false
     handleRendererRecordingStarted()
     updateTrayMenu()
+    return true
   })
-  ipcMain.on('recording:manual-started', (_event, recording) => {
-    registerManualRecording(recording)
+  ipcMain.handle('recording:can-start-manual', () => canStartManualRecording())
+  ipcMain.handle('recording:manual-begin', () => issueManualStartAttempt())
+  ipcMain.handle('recording:manual-validate', (_event, attemptId: string) => validateManualStartAttempt(attemptId))
+  ipcMain.on('recording:manual-release', (_event, attemptId: string) => releaseManualStartAttempt(attemptId))
+  ipcMain.handle('recording:manual-started', (_event, attemptId: string, recording) => {
+    if (!validateManualStartAttempt(attemptId)) return false
+    releaseManualStartAttempt(attemptId)
+    if (!registerManualRecording(recording)) return false
+    updateTrayMenu()
+    return true
+  })
+  ipcMain.on('recording:capture-ended', (_event, recordingKey: string) => {
+    if (!handleRendererCaptureEnded(recordingKey)) return
+    teamsCallRecordingStopped()
     updateTrayMenu()
   })
-  ipcMain.on('recording:stopped', (_event, opts?: { discarded?: boolean }) => {
-    handleRendererRecordingStopped(opts)
+  ipcMain.on('recording:stopped', (_event, opts: { discarded?: boolean; recordingKey: string }) => {
+    if (typeof opts?.recordingKey !== 'string' || !handleRendererRecordingStopped(opts)) return
     teamsCallRecordingStopped()
     updateTrayMenu()
   })
   ipcMain.on('recording:stop-failed', (_event, message: string) => {
     handleRendererStopFailed(message)
   })
-  ipcMain.on('recording:error', (_event, message: string) => {
-    handleRendererRecordingError(message)
-    teamsCallRecordingStopped()
-    updateTrayMenu()
+  ipcMain.on('recording:start-failed', (_event, attemptId: string) => {
+    if (typeof attemptId === 'string') validatePendingAutoStart(attemptId, () => false)
   })
   ipcMain.handle('recording:extend', () => extendAutoStop())
   ipcMain.on('recording:paused-changed', (_event, paused: boolean) => {
@@ -277,13 +302,22 @@ configureCallSignals({
 // via the `() => nextAutoRecordStartUtcMs` closure below.
 let nextAutoRecordStartUtcMs: number | null = null
 
+function createDesktopWindow(showOnReady?: boolean): void {
+  createWindow({ showOnReady, onRendererLost: () => {
+    if (!handleRecordingRendererLost()) return false
+    teamsCallRecordingStopped()
+    updateTrayMenu()
+    return true
+  } })
+}
+
 function showMainWindow(): void {
   const windows = BrowserWindow.getAllWindows()
   if (windows.length > 0) {
     windows[0].show()
     windows[0].focus()
   } else {
-    createWindow()
+    createDesktopWindow()
   }
 }
 
@@ -504,7 +538,7 @@ app.whenReady().then(async () => {
   // Show the UI while the packaged backend completes its health handshake.
   // Watch registration itself must not race that handshake (v2.0.26 field
   // failure), so only the meeting-automation startup below is gated.
-  createWindow({ showOnReady: !isBackgroundLaunch() })
+  createDesktopWindow(!isBackgroundLaunch())
   createTray(showMainWindow)
   await backendStartup
   configureTeamsCallRuntime({
@@ -634,7 +668,7 @@ app.whenReady().then(async () => {
 
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) createDesktopWindow()
   })
 })
 

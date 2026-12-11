@@ -2,6 +2,7 @@ export interface ApiRequest {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE'
   path: string
   body?: unknown
+  recordingStartAttemptId?: string
 }
 
 export function loggablePath(path: string): string {

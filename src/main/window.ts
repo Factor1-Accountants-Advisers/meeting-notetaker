@@ -7,6 +7,7 @@ import { appIconPath } from './tray-icon'
 
 interface CreateWindowOptions {
   showOnReady?: boolean
+  onRendererLost?: () => boolean
 }
 
 const DEFAULT_CONTENT_WIDTH = 620
@@ -75,8 +76,17 @@ export function createWindow(options: CreateWindowOptions = {}): void {
     mainWindow.hide()
   })
 
+  // Full document replacement or renderer crash, not a React sign-out/rerender.
+  mainWindow.webContents.on('did-navigate', () => options.onRendererLost?.())
+  mainWindow.webContents.on('render-process-gone', () => {
+    const interruptedRecording = options.onRendererLost?.()
+    // Reopen the UI after losing a start, capture, or finalization. The
+    // interrupted attempt is gone, so an idle replacement crash cannot loop.
+    if (interruptedRecording && !appIsQuitting && !mainWindow.isDestroyed()) mainWindow.webContents.reload()
+  })
   mainWindow.on('closed', () => {
     setMainWindow(null)
+    options.onRendererLost?.()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {

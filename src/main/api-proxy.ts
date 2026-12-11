@@ -18,6 +18,7 @@ import {
   type ApiRequest
 } from './api-request-policy'
 import { logger } from './logger'
+import { requestAutoStartDraft } from './recording-ipc'
 import { isStorageApiEnabled, storageIdentityHeaders } from './storage-api-identity'
 
 // All backend traffic goes through the main process: the renderer never holds
@@ -41,14 +42,25 @@ function parseBody(text: string): unknown {
 }
 
 export function registerApiProxyIpc(): void {
-  ipcMain.handle('api:request', async (_event, req: ApiRequest) => {
+  ipcMain.handle('api:request', (_event, req: ApiRequest) => {
+    const actor = getCurrentUser()
+    if (req.recordingStartAttemptId === undefined) return requestBackend(req, actor)
+    if (req.method === 'POST' && req.path === '/api/v1/meetings') {
+      const owner = JSON.stringify([getCurrentUserOid(), getCurrentUserEmail(), actor])
+      const draft = requestAutoStartDraft(req.recordingStartAttemptId, owner, () => requestBackend(req, actor))
+      if (draft) return draft
+    }
+    return { ok: false, status: 409, body: null }
+  })
+
+  async function requestBackend(req: ApiRequest, actor: string) {
     const path = loggablePath(req.path)
     const timeoutMs = timeoutMsFor(req)
     logger().info('[api-proxy] request', { method: req.method, path, timeoutMs })
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const headers: Record<string, string> = { 'X-MN-User': getCurrentUser() }
+      const headers: Record<string, string> = { 'X-MN-User': actor }
       if (req.body !== undefined) headers['content-type'] = 'application/json'
 
       // Inject Graph token for email endpoints (IN-93: delegated Mail.Send) and
@@ -151,5 +163,5 @@ export function registerApiProxyIpc(): void {
     } finally {
       clearTimeout(timer)
     }
-  })
+  }
 }

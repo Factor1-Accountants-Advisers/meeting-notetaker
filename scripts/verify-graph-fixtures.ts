@@ -22,12 +22,20 @@ import {
   extendAutoStop,
   getEndReminderPlan,
   getRecordingStateMachine,
+  handleRendererCaptureEnded,
+  handleRecordingRendererLost,
+  requestAutoStartDraft,
+  validatePendingAutoStart,
   handleRendererRecordingError,
   handleRendererStopFailed,
   handleRendererRecordingReady,
+  hasPendingAutoStart,
   handleRendererRecordingStarted,
   handleRendererRecordingStopped,
   hasExtendableRecording,
+  issueManualStartAttempt,
+  validateManualStartAttempt,
+  releaseManualStartAttempt,
   registerManualRecording,
   sendAutoStartRequest,
   sendAutoStopRequest,
@@ -371,7 +379,7 @@ async function main(): Promise<void> {
   handleRendererRecordingStarted()
   handleRendererRecordingStopped()
 
-  // Renderer-ready notification replays a pending auto-start after the listener mounts.
+  // Renderer readiness dispatches an unsent request, not an in-flight one.
   const replayWindow = fakeWindow()
   cleanupRecordingIpc()
   setAutoStartAckTimeoutMsForTest(100)
@@ -386,6 +394,8 @@ async function main(): Promise<void> {
   assert.equal(replayWindow.sent.length, 0)
   handleRendererRecordingReady()
   assert.equal(replayWindow.sent.length, 1)
+  handleRendererRecordingReady()
+  assert.equal(replayWindow.sent.length, 1, 'duplicate ready must not replay a dispatched start')
   handleRendererRecordingStarted()
   assert.equal(getRecordingStateMachine().getState(), 'recording')
   handleRendererRecordingStopped()
@@ -464,10 +474,201 @@ async function main(): Promise<void> {
     await waitUntil(trigger + ' stop retry after failure', () => stopCount() > 1)
     const repeated = promptWindow.sent.filter((entry) => entry.channel === 'recording:auto-stop-request')
     assert.deepEqual(repeated[1].data, repeated[0].data, 'retry preserves the exact original stop payload')
-    handleRendererRecordingStopped()
+    assert.equal(handleRendererCaptureEnded('stale-key'), false)
+    assert.equal(getRecordingStateMachine().getState(), 'recording')
+    assert.equal(handleRendererCaptureEnded(request.idempotencyKey), true)
+    assert.equal(handleRendererCaptureEnded(request.idempotencyKey), false, 'duplicate is harmless')
+    assert.equal(getRecordingStateMachine().getState(), 'processing', 'capture ends before upload settles')
+    assert.equal(getRecordingStateMachine().getActiveRecording(), null)
+    assert.equal(getRecordingStateMachine().canStartAutoRecording('another-key'), false, 'no overlap during finalization')
     const afterAck = stopCount()
+    sendAutoStopRequest()
     await wait(55)
-    assert.equal(stopCount(), afterAck, 'stop ACK cancels the retry')
+    assert.equal(stopCount(), afterAck, 'capture ACK cancels retries and blocks new stop requests')
+    handleRendererRecordingStopped({ recordingKey: 'stale-key' })
+    assert.equal(getRecordingStateMachine().getState(), 'processing')
+    handleRendererRecordingStopped({ recordingKey: request.idempotencyKey, discarded: trigger === 'join' })
+    assert.equal(getRecordingStateMachine().getState(), 'idle')
+    assert.equal(getRecordingStateMachine().canStartAutoRecording(request.idempotencyKey), trigger === 'join')
+    cleanupRecordingIpc()
+  }
+
+  {
+    const fixture = fakeWindow()
+    setMainWindow(fixture.window)
+    handleRendererRecordingReady()
+    const request = {
+      eventId: 'renderer-lost', idempotencyKey: 'renderer-lost-key',
+      startTimeUtc: new Date().toISOString(), endTimeUtc: new Date(Date.now() + 3_600_000).toISOString(),
+      source: 'auto' as const, trigger: 'prompt' as const
+    }
+    assert.ok(sendAutoStartRequest(request))
+    const firstAttempt = (fixture.sent.at(-1)!.data as { attemptId: string }).attemptId
+    assert.ok(firstAttempt)
+    assert.equal(validatePendingAutoStart(request.idempotencyKey, () => true), false, 'logical key is not an attempt')
+    assert.equal(validatePendingAutoStart(firstAttempt, () => true), true)
+    assert.equal(validatePendingAutoStart(firstAttempt, () => false), false, 'consent can expire during media setup')
+    assert.equal(validatePendingAutoStart(firstAttempt, () => true), false, 'a vetoed request must never revive')
+    assert.ok(sendAutoStartRequest(request))
+    handleRendererRecordingStarted()
+    assert.ok(handleRendererCaptureEnded(request.idempotencyKey))
+    assert.equal(getRecordingStateMachine().getState(), 'processing')
+    assert.equal(handleRecordingRendererLost(), true, 'abandoned finalization must release the gate')
+    assert.equal(getRecordingStateMachine().getState(), 'idle')
+    assert.equal(getRecordingStateMachine().canStartAutoRecording(request.idempotencyKey), false, 'without proof of discard, never re-arm the old key')
+    handleRendererRecordingReady()
+    assert.ok(sendAutoStartRequest({ ...request, idempotencyKey: 'fresh-key' }))
+    handleRendererRecordingStarted()
+    assert.equal(handleRendererRecordingStopped({ recordingKey: request.idempotencyKey, discarded: true }), false)
+    assert.equal(getRecordingStateMachine().getActiveRecording()?.idempotencyKey, 'fresh-key')
+    cleanupRecordingIpc()
+  }
+
+  // If the old document validated the attempt, it may already have posted a draft.
+  {
+    cleanupRecordingIpc()
+    const fixture = fakeWindow()
+    setMainWindow(fixture.window)
+    handleRendererRecordingReady()
+    const request = {
+      eventId: 'interrupted-start', idempotencyKey: 'interrupted-start-key',
+      startTimeUtc: new Date().toISOString(), endTimeUtc: new Date(Date.now() + 3_600_000).toISOString(),
+      source: 'auto' as const, trigger: 'calendar' as const
+    }
+    assert.ok(sendAutoStartRequest(request))
+    const old = (fixture.sent.at(-1)!.data as { attemptId: string }).attemptId
+    assert.ok(validatePendingAutoStart(old, () => true))
+    assert.equal(handleRecordingRendererLost(), true, 'pre-ACK crash asks the window to recover')
+    assert.equal(handleRecordingRendererLost(), false, 'replacement without an attempt must not loop')
+    handleRendererRecordingReady()
+    assert.equal(fixture.sent.length, 1, 'no second draft attempt after reload')
+    assert.equal(sendAutoStartRequest(request), false, 'do not redispatch a claimed key')
+    const oldManual = issueManualStartAttempt()!
+    assert.ok(validateManualStartAttempt(oldManual))
+    handleRecordingRendererLost()
+    handleRendererRecordingReady()
+    const newManual = issueManualStartAttempt()!
+    assert.notEqual(newManual, oldManual)
+    releaseManualStartAttempt(oldManual)
+    assert.equal(validateManualStartAttempt(oldManual), false)
+    assert.ok(validateManualStartAttempt(newManual))
+    releaseManualStartAttempt(newManual)
+    assert.ok(sendAutoStartRequest({ ...request, idempotencyKey: 'independent-key' }))
+    assert.equal(validatePendingAutoStart(old, () => false), false, 'late failure cannot cancel the new dispatch')
+    assert.equal(validatePendingAutoStart(old, () => true), false, 'late success cannot confirm the new dispatch')
+    assert.ok(validatePendingAutoStart((fixture.sent.at(-1)!.data as { attemptId: string }).attemptId, () => true))
+    cleanupRecordingIpc()
+  }
+
+  // A refused start's draft is not reused by the retry that follows it.
+  {
+    const fixture = fakeWindow()
+    setMainWindow(fixture.window)
+    handleRendererRecordingReady()
+    const request = {
+      eventId: 'draft-retry', idempotencyKey: 'draft-retry-key',
+      startTimeUtc: new Date().toISOString(), endTimeUtc: new Date(Date.now() + 3_600_000).toISOString(),
+      source: 'auto' as const, trigger: 'join' as const
+    }
+    let posts = 0
+    const create = async () => ({ ok: true, status: 201, body: { id: `draft-${++posts}` } })
+    const dispatch = () => {
+      assert.ok(sendAutoStartRequest(request))
+      return (fixture.sent.at(-1)!.data as { attemptId: string }).attemptId
+    }
+    try {
+      const first = dispatch()
+      assert.equal(requestAutoStartDraft(first, 'owner', create), null, 'must claim before posting')
+      assert.ok(validatePendingAutoStart(first, () => true))
+      const original = requestAutoStartDraft(first, 'owner', create)
+      assert.ok(original)
+      assert.equal(requestAutoStartDraft(first, 'another-owner', create), null)
+      assert.equal(validatePendingAutoStart(first, () => false), false)
+      assert.equal(handleRecordingRendererLost(), false, 'no active attempt during this reload')
+      handleRendererRecordingReady()
+      const retry = dispatch()
+      assert.ok(validatePendingAutoStart(retry, () => true))
+      assert.equal(requestAutoStartDraft(first, 'owner', create), null, 'stale attempt cannot access its draft')
+      // The refused attempt's draft is deleted by the renderer, so the retry
+      // must POST a fresh one rather than reviving a dead meeting id.
+      assert.deepEqual((await requestAutoStartDraft(retry, 'owner', create))?.body, { id: 'draft-2' })
+      assert.equal(posts, 2)
+      assert.notEqual(await original, undefined)
+      handleRendererRecordingStarted()
+      assert.equal(handleRendererRecordingStopped({ recordingKey: request.idempotencyKey, discarded: true }), true)
+      const afterDiscard = dispatch()
+      assert.ok(validatePendingAutoStart(afterDiscard, () => true))
+      assert.deepEqual((await requestAutoStartDraft(afterDiscard, 'owner', create))?.body, { id: 'draft-3' })
+    } finally { cleanupRecordingIpc() }
+  }
+
+  // Losing the document before capture-ended must not leave a Stop retry or
+  // accept a late discard as proof that this session should record again.
+  {
+    const fixture = fakeWindow()
+    setMainWindow(fixture.window)
+    handleRendererRecordingReady()
+    setAutoStopRetryMsForTest(25)
+    const request = {
+      eventId: 'active-renderer-lost', idempotencyKey: 'active-renderer-lost-key',
+      startTimeUtc: new Date().toISOString(), endTimeUtc: new Date(Date.now() + 3_600_000).toISOString(),
+      source: 'auto' as const, trigger: 'join' as const
+    }
+    try {
+      assert.ok(sendAutoStartRequest(request))
+      handleRendererRecordingStarted()
+      sendAutoStopRequest({ reason: 'grace_expired' })
+      const stopCount = () => fixture.sent.filter(entry => entry.channel === 'recording:auto-stop-request').length
+      assert.equal(stopCount(), 1)
+      assert.equal(handleRecordingRendererLost(), true, 'active capture abandonment must release the gate')
+      assert.equal(handleRecordingRendererLost(), false, 'duplicate loss is harmless')
+      assert.equal(getRecordingStateMachine().getState(), 'idle')
+      assert.equal(getRecordingStateMachine().canStartAutoRecording(request.idempotencyKey), false)
+      assert.equal(handleRendererCaptureEnded(request.idempotencyKey), false)
+      handleRendererRecordingReady()
+      assert.ok(sendAutoStartRequest({ ...request, idempotencyKey: 'after-loss-key' }))
+      handleRendererRecordingStarted()
+      assert.equal(handleRendererRecordingStopped({ recordingKey: request.idempotencyKey, discarded: true }), false)
+      await wait(55)
+      assert.equal(stopCount(), 1, 'abandoned stop is not sent to the new renderer')
+      assert.equal(getRecordingStateMachine().getActiveRecording()?.idempotencyKey, 'after-loss-key')
+    } finally { cleanupRecordingIpc() }
+  }
+
+  // The ACK budget must not outlive the renderer's own startup work: a draft
+  // POST may take up to 30 s, and timing out behind it must not lose the
+  // meeting for the rest of the session.
+  {
+    const fixture = fakeWindow()
+    setMainWindow(fixture.window)
+    handleRendererRecordingReady()
+    setAutoStartAckTimeoutMsForTest(30)
+    const request = {
+      eventId: 'slow-draft', idempotencyKey: 'slow-draft-key',
+      startTimeUtc: new Date().toISOString(), endTimeUtc: new Date(Date.now() + 3_600_000).toISOString(),
+      source: 'auto' as const, trigger: 'calendar' as const
+    }
+    assert.ok(sendAutoStartRequest(request))
+    const attempt = (fixture.sent.at(-1)!.data as { attemptId: string }).attemptId
+    assert.ok(validatePendingAutoStart(attempt, () => true), 'renderer claimed the start')
+    await wait(45)
+    assert.equal(hasPendingAutoStart(), false, 'the stale attempt is released')
+    assert.equal(validatePendingAutoStart(attempt, () => true), false, 'and cannot be revived')
+    // The retry must POST again: the timed-out attempt's draft may have been
+    // created and deleted, so its cached response is no longer usable.
+    assert.equal(
+      sendAutoStartRequest(request),
+      true,
+      'the same meeting can be started again after an ACK timeout'
+    )
+    const retry = (fixture.sent.at(-1)!.data as { attemptId: string }).attemptId
+    assert.ok(validatePendingAutoStart(retry, () => true))
+    let posts = 0
+    await requestAutoStartDraft(retry, 'owner', async () => {
+      posts += 1
+      return { ok: true, status: 201, body: { id: `draft-${posts}` } }
+    })
+    assert.equal(posts, 1, 'a retry after an ACK timeout does not reuse the old cached draft')
     cleanupRecordingIpc()
   }
 

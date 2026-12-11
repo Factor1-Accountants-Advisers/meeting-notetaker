@@ -96,8 +96,9 @@ const api = {
   request: <T = unknown>(
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
-    body?: unknown
-  ): Promise<ApiResponse<T>> => ipcRenderer.invoke('api:request', { method, path, body }),
+    body?: unknown,
+    recordingStartAttemptId?: string
+  ): Promise<ApiResponse<T>> => ipcRenderer.invoke('api:request', { method, path, body, recordingStartAttemptId }),
 
   /** Persist a finished capture under userData/recordings. */
   saveRecording: (name: string, data: ArrayBuffer): Promise<{ path: string }> =>
@@ -210,8 +211,8 @@ const api = {
   },
 
   /** Listen for main→renderer auto-start recording commands. Returns unsubscribe function. */
-  onAutoStartRequest: (callback: (data: AutoStartRequest) => void): (() => void) => {
-    const handler = (_event: IpcRendererEvent, data: AutoStartRequest) => callback(data)
+  onAutoStartRequest: (callback: (data: AutoStartRequest & { attemptId: string }) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, data: AutoStartRequest & { attemptId: string }) => callback(data)
     ipcRenderer.on('recording:auto-start-request', handler)
     return () => {
       ipcRenderer.removeListener('recording:auto-start-request', handler)
@@ -233,22 +234,30 @@ const api = {
   /** Clear the main-process recording/readiness gate on logout or account switch. */
   notifyRecordingNotReady: (): void => ipcRenderer.send('recording:not-ready'),
 
-  /** Notify main process that the renderer started recording successfully. */
-  notifyRecordingStarted: (): void => ipcRenderer.send('recording:started'),
+  validateRecordingStart: (key: string): Promise<boolean> => ipcRenderer.invoke('recording:validate-start', key),
+  /** The keyed ACK may be refused if consent expired while capture was being acquired. */
+  notifyRecordingStarted: (key: string): Promise<boolean> => ipcRenderer.invoke('recording:started', key),
 
-  /** Notify main process that a manually initiated recording has started. */
-  notifyManualRecordingStarted: (recording: AutoStartRequest & { title?: string }): void =>
-    ipcRenderer.send('recording:manual-started', recording),
+  canStartManualRecording: (): Promise<boolean> => ipcRenderer.invoke('recording:can-start-manual'),
+  beginManualRecording: (): Promise<string | null> => ipcRenderer.invoke('recording:manual-begin'),
+  validateManualRecordingStart: (attemptId: string): Promise<boolean> => ipcRenderer.invoke('recording:manual-validate', attemptId),
+  releaseManualRecordingStart: (attemptId: string): void => ipcRenderer.send('recording:manual-release', attemptId),
+  /** Deny registration if the attempt was replaced or another capture took over. */
+  notifyManualRecordingStarted: (attemptId: string, recording: AutoStartRequest & { title?: string }): Promise<boolean> =>
+    ipcRenderer.invoke('recording:manual-started', attemptId, recording),
+
+  /** Tell main that audio capture has ended, before saving or uploading it. */
+  notifyCaptureEnded: (recordingKey: string): void => ipcRenderer.send('recording:capture-ended', recordingKey),
 
   /** Notify main process that recording stopped. The renderer reports what
    *  it ACTUALLY did: `discarded: true` only when it dropped the recording
    *  without uploading (join-trigger false start, spec J4). Main re-arms the
    *  meeting on that report alone — its own send-time `deliver` decision can
    *  be overtaken by an upload already in flight. Omit for a delivered stop. */
-  notifyRecordingStopped: (opts?: { discarded?: boolean }): void => ipcRenderer.send('recording:stopped', opts),
+  notifyRecordingStopped: (opts: { recordingKey: string; discarded?: boolean }): void => ipcRenderer.send('recording:stopped', opts),
 
-  /** Notify main process of a recording error. */
-  notifyRecordingError: (message: string): void => ipcRenderer.send('recording:error', message),
+  /** A late failure may only cancel its own pending start. */
+  notifyRecordingStartFailed: (key: string): void => ipcRenderer.send('recording:start-failed', key),
   notifyRecordingStopFailed: (message: string): void => ipcRenderer.send('recording:stop-failed', message),
 
   /** Observe the end of a consented prompted Teams call. */

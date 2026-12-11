@@ -256,9 +256,9 @@ export function mapActionItem(dto: ActionItemDto): ActionItem {
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
 
 /** Null when outside Electron (browser preview) or the backend is unreachable. */
-async function call<T>(method: Method, path: string, body?: unknown): Promise<T | null> {
+async function call<T>(method: Method, path: string, body?: unknown, recordingStartAttemptId?: string): Promise<T | null> {
   if (typeof window.api?.request !== 'function') return null
-  const res = await window.api.request<T>(method, `${PREFIX}${path}`, body)
+  const res = await window.api.request<T>(method, `${PREFIX}${path}`, body, recordingStartAttemptId)
   return res.ok ? res.body : null
 }
 
@@ -327,7 +327,8 @@ export async function createMeeting(
   meetingLink: string | null,
   source?: 'online' | 'in_person' | 'upload',
   graphMetadata?: GraphMeetingMetadata | null,
-  manualAttendees: ManualMeetingAttendee[] = []
+  manualAttendees: ManualMeetingAttendee[] = [],
+  recordingStartAttemptId?: string
 ): Promise<MeetingDto | null> {
   // Link present implies an online meeting (loopback + mic); otherwise in-person.
   // The link itself is only used for Graph title/attendee auto-fill later.
@@ -337,7 +338,7 @@ export async function createMeeting(
     meeting_link: meetingLink,
     graph_metadata: graphMetadata ? toGraphMetadataDto(graphMetadata) : null,
     manual_attendees: manualAttendees
-  })
+  }, recordingStartAttemptId)
 }
 
 /** Persist the observed hang-up of a consented prompted Teams call. The
