@@ -1,17 +1,17 @@
 import { useEffect, useState } from 'react'
-import { GripHorizontal } from 'lucide-react'
 import { Spinner } from '../ui/Spinner'
 import { WindowControls } from './WindowControls'
 
 /**
- * The top row of the floating panel: the panel's own minimise/close on the
- * left, live recording status in the centre, and an empty column on the right
- * that mirrors the controls so the status stays centred.
+ * The panel's chrome row — rendered only when it has something to hold.
  *
- * This is not a title bar. The window is frameless (src/main/window.ts) and the
- * whole panel surface is the drag region (#root in assets/index.css); this row
- * is simply where the panel's chrome lives. With no status to show, the centre
- * carries a grip mark so the panel visibly reads as something you can pick up.
+ * On Home there is deliberately no row: the capture card's own header carries
+ * the panel's minimise/close inline with Settings and the avatar, so one row
+ * holds everything. Rendering a second, mostly empty row above it was the
+ * awkward gap between the controls and the card.
+ *
+ * On screens without a card header (Settings, Recording, enrolment) this row
+ * returns with the window controls, and with live status when there is any.
  */
 interface TopBarProps {
   recordingState?: 'idle' | 'recording' | 'processing'
@@ -21,6 +21,8 @@ interface TopBarProps {
   recordingPausedAt?: number | null
   recordingPausedAccum?: number
   onOpenRecording?: (() => void) | null
+  /** False when the screen's own header already carries the window controls. */
+  showWindowControls?: boolean
 }
 
 /** Height of the row in px (h-10). AppShell adds it to the window size request. */
@@ -33,7 +35,8 @@ export function TopBar({
   recordingStartedAt,
   recordingPausedAt = null,
   recordingPausedAccum = 0,
-  onOpenRecording
+  onOpenRecording,
+  showWindowControls = true
 }: TopBarProps): JSX.Element {
   const [now, setNow] = useState(Date.now())
   const recording = recordingState === 'recording'
@@ -58,8 +61,8 @@ export function TopBar({
     // 58px side columns = two 28px controls + their 2px gap, mirrored on the
     // right so the status pill is centred on the panel, not on the leftover.
     <header className="grid h-10 shrink-0 grid-cols-[58px_minmax(0,1fr)_58px] items-center gap-2 px-2">
-      <WindowControls />
-      <div className="flex min-w-0 justify-center">
+      <div className={showWindowControls ? '' : 'col-span-1'}>{showWindowControls ? <WindowControls /> : null}</div>
+      <div className="col-start-2 flex min-w-0 justify-center">
         {visibleStatus ? (
           <button
             type="button"
@@ -93,17 +96,7 @@ export function TopBar({
             ) : null}
           </button>
         ) : (
-          <>
-            {/* Decorative: the drag affordance is the whole panel; the grip
-                only makes it discoverable. */}
-            <GripHorizontal
-              size={16}
-              strokeWidth={1.75}
-              aria-hidden="true"
-              className="text-content-tertiary opacity-60"
-            />
-            <span className="sr-only">Meeting Notetaker window</span>
-          </>
+          <span className="sr-only">Meeting Notetaker window</span>
         )}
       </div>
       <span aria-hidden="true" />

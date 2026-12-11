@@ -2009,6 +2009,7 @@ function App(): JSX.Element {
 
   return (
     <AppShell
+      windowControlsInContent={view === 'home'}
       recordingState={shellRecordingState}
       statusText={shellStatusText}
       statusDetail={shellStatusDetail}

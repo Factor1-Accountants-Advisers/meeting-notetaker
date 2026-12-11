@@ -34,6 +34,13 @@ interface AppShellProps {
   recordingPausedAt?: number | null
   recordingPausedAccum?: number
   onOpenRecording?: (() => void) | null
+  /**
+   * True when the active screen's own header carries the panel's window
+   * controls, so this shell must not draw a second row for them. Home does
+   * (the capture card header holds minimise/close beside Settings and the
+   * avatar); Settings, Recording and the enrolment screens do not.
+   */
+  windowControlsInContent?: boolean
   children: ReactNode
 }
 
@@ -45,10 +52,18 @@ export function AppShell({
   recordingPausedAt,
   recordingPausedAccum,
   onOpenRecording,
+  windowControlsInContent = false,
   children
 }: AppShellProps): JSX.Element {
   const contentRef = useRef<HTMLDivElement>(null)
   const scrollerRef = useRef<HTMLElement>(null)
+
+  const hasStatus = recordingState !== 'idle' || Boolean(statusText)
+  // No row at all when the screen carries its own controls and nothing is
+  // happening: that empty 40px band was the gap between the window controls and
+  // the capture card.
+  const showChromeRow = hasStatus || !windowControlsInContent
+  const chromeRowHeight = showChromeRow ? TOP_BAR_HEIGHT : 0
 
   useEffect(() => {
     const content = contentRef.current
@@ -63,7 +78,7 @@ export function AppShell({
         // the panel + the panel's top row + breathing room + the screen
         // itself. Main clamps the result to 320–680px.
         window.api.setCompactWindowHeight(
-          (PANEL_INSET + PANEL_EDGE) * 2 + TOP_BAR_HEIGHT + CONTENT_BREATHING_ROOM + contentHeight
+          (PANEL_INSET + PANEL_EDGE) * 2 + chromeRowHeight + CONTENT_BREATHING_ROOM + contentHeight
         )
       })
     }
@@ -75,7 +90,7 @@ export function AppShell({
       observer.disconnect()
       window.cancelAnimationFrame(frame)
     }
-  }, [])
+  }, [chromeRowHeight])
 
   // A scrolling area cannot also be a drag region (its scrollbar would move
   // the window), so mark it while it overflows; CSS turns dragging off there.
@@ -97,15 +112,18 @@ export function AppShell({
 
   return (
     <div className="flex h-full flex-col bg-page text-content-primary">
-      <TopBar
-        recordingState={recordingState}
-        statusText={statusText}
-        statusDetail={statusDetail}
-        recordingStartedAt={recordingStartedAt}
-        recordingPausedAt={recordingPausedAt}
-        recordingPausedAccum={recordingPausedAccum}
-        onOpenRecording={onOpenRecording}
-      />
+      {showChromeRow && (
+        <TopBar
+          recordingState={recordingState}
+          statusText={statusText}
+          statusDetail={statusDetail}
+          recordingStartedAt={recordingStartedAt}
+          recordingPausedAt={recordingPausedAt}
+          recordingPausedAccum={recordingPausedAccum}
+          onOpenRecording={onOpenRecording}
+          showWindowControls={!windowControlsInContent}
+        />
+      )}
       <main ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex min-h-full w-full max-w-[652px]">
           <div ref={contentRef} className="ui-enter my-auto w-full">

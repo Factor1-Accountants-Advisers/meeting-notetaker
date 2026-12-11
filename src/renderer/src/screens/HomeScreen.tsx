@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { Spinner } from '@renderer/components/ui/Spinner'
 import { Avatar, initialsOf } from '@renderer/components/ui/Avatar'
+import { WindowControls } from '@renderer/components/shell/WindowControls'
 import { Card } from '@renderer/components/ui/Card'
 import {
   AttendeePicker,
@@ -630,14 +631,17 @@ function CaptureCard({
 
   return (
     <Card variant="flat">
-      <div className="mb-3.5 flex items-start justify-between gap-4">
-        <div>
-          <p className="mb-0.5 mt-0 text-[12px] text-content-tertiary">Manual capture</p>
-          <h2 className="m-0 text-[20px] font-medium text-content-primary">New meeting</h2>
+      <div className="mb-3.5 flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {/* The panel has no title bar, so its minimise/close live here, on the
+              same row as Settings and the avatar. That single row is what
+              removed the empty band that used to sit above this card. */}
+          <WindowControls />
+          <div className="min-w-0">
+            <p className="mb-0.5 mt-0 text-[12px] text-content-tertiary">Manual capture</p>
+            <h2 className="m-0 text-[20px] font-medium text-content-primary">New meeting</h2>
+          </div>
         </div>
-        {/* The two app-level controls own the card's top-right corner. The
-            panel's minimise/close sit top-left (shell/WindowControls) so the
-            two clusters never stack into one toolbar. */}
         <div className="flex items-center gap-1.5">
           {onOpenSettings ? (
             <button
