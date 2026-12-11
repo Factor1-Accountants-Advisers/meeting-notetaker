@@ -81,8 +81,10 @@
   --color-background-warning: rgba(255, 133, 73, 0.12);
   --color-background-success: rgba(64, 201, 119, 0.12);
   --color-text-primary: #ffffff;
-  --color-text-secondary: rgba(255, 255, 255, 0.64);
-  --color-text-tertiary: rgba(255, 255, 255, 0.55);
+  /* Secondary/tertiary carry hints and metadata. 0.64/0.55 left 12px hints at
+     roughly 4.2:1 on the panel, under the 4.5:1 body-text bar, so both step up. */
+  --color-text-secondary: rgba(255, 255, 255, 0.78);
+  --color-text-tertiary: rgba(255, 255, 255, 0.64);
   --color-text-info: #83c3ff;
   --color-text-danger: #fa423e;
   --color-text-warning: #ff8549;

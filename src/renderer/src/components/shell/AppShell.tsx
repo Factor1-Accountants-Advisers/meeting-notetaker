@@ -125,7 +125,7 @@ export function AppShell({
       )}
       <main ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex min-h-full w-full max-w-[652px]">
-          <div ref={contentRef} className="ui-enter my-auto w-full">
+          <div ref={contentRef} className="ui-enter my-auto w-full px-4 py-4">
             {children}
           </div>
         </div>

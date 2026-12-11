@@ -14,7 +14,10 @@ const DEFAULT_CONTENT_WIDTH = 620
 const DEFAULT_CONTENT_HEIGHT = 560
 const MIN_CONTENT_WIDTH = 400
 const MIN_CONTENT_HEIGHT = 320
-const MAX_CONTENT_HEIGHT = 680
+// The panel is content-sized, so this cap is what decides whether a screen fits
+// or scrolls. 680 was set for the old windowed layout; Settings → advanced is
+// ~900px of content and was scrolling inside a window with room to spare.
+const MAX_CONTENT_HEIGHT = 900
 
 let appIsQuitting = false
 app.on('before-quit', () => {
@@ -110,7 +113,8 @@ export function registerWindowSizingIpc(): void {
     const display = screen.getDisplayMatching(previousBounds)
     const availableHeight = Math.max(
       MIN_CONTENT_HEIGHT,
-      display.workArea.height - 48
+      // Leave room for the taskbar and the panel's shadow margin at both ends.
+      display.workArea.height - 96
     )
     const nextHeight = Math.round(
       Math.min(MAX_CONTENT_HEIGHT, availableHeight, Math.max(MIN_CONTENT_HEIGHT, requestedHeight))

@@ -58,10 +58,11 @@ export function TopBar({
   }, [recording, recordingPausedAt])
 
   return (
-    // 58px side columns = two 28px controls + their 2px gap, mirrored on the
-    // right so the status pill is centred on the panel, not on the leftover.
-    <header className="grid h-10 shrink-0 grid-cols-[58px_minmax(0,1fr)_58px] items-center gap-2 px-2">
-      <div className={showWindowControls ? '' : 'col-span-1'}>{showWindowControls ? <WindowControls /> : null}</div>
+    // Controls sit on the right, in the same corner as the capture card's
+    // PanelControls, so minimise/close do not hop sides between Home and
+    // Recording. The left column mirrors their width to keep the status centred.
+    <header className="grid h-10 shrink-0 grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 px-2">
+      <span aria-hidden="true" />
       <div className="col-start-2 flex min-w-0 justify-center">
         {visibleStatus ? (
           <button
@@ -99,7 +100,7 @@ export function TopBar({
           <span className="sr-only">Meeting Notetaker window</span>
         )}
       </div>
-      <span aria-hidden="true" />
+      {showWindowControls ? <WindowControls /> : <span aria-hidden="true" />}
     </header>
   )
 }

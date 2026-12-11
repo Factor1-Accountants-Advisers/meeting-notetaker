@@ -225,7 +225,7 @@ export function SettingsScreen({
           />
 
           <div>
-            <h3 className="mb-2 mt-0 text-[18px] font-medium text-content-primary">
+            <h3 className="mb-2 mt-0 text-[15px] font-medium text-content-primary">
               Audio capture
             </h3>
             <Card className="!overflow-visible">
@@ -289,7 +289,7 @@ export function SettingsScreen({
           <button
             type="button"
             onClick={() => setPage('advanced')}
-            className="ui-control flex w-full items-center gap-[7px] border-y border-edge-tertiary py-2.5 text-left text-[14px] text-content-primary hover:bg-bg-secondary max-[400px]:grid max-[400px]:grid-cols-[1fr_auto]"
+            className="ui-control flex w-full items-center gap-[7px] rounded-control border border-edge-tertiary bg-bg-primary px-3 py-2.5 text-left text-[14px] text-content-primary hover:bg-bg-secondary"
           >
             <SlidersHorizontal size={16} strokeWidth={1.75} />
             <span>App and advanced settings</span>
@@ -392,7 +392,7 @@ export function SettingsScreen({
               <button
                 type="button"
                 onClick={onSignOut}
-                className="ui-control flex items-center gap-1.5 rounded-control border border-edge-secondary px-3 py-2 text-[14px] text-content-primary hover:bg-bg-secondary"
+                className="ui-control flex h-9 items-center gap-1.5 rounded-control border border-edge-secondary px-3 text-[14px] text-content-primary hover:bg-bg-secondary"
               >
                 <LogOut size={14} strokeWidth={1.75} />
                 Sign out
@@ -595,7 +595,7 @@ function ReportProblemModal({
                 type="button"
                 onClick={onClose}
                 disabled={sending}
-                className="ui-control min-h-7 rounded-control border border-edge-secondary px-2 text-[14px] text-content-primary hover:bg-bg-secondary disabled:opacity-50"
+                className="ui-control h-9 rounded-control border border-edge-secondary px-3 text-[14px] text-content-primary hover:bg-bg-secondary disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -603,7 +603,7 @@ function ReportProblemModal({
                 type="button"
                 disabled={!issue.trim() || sending}
                 onClick={onSend}
-                className="ui-control flex min-h-7 items-center justify-center gap-1 rounded-control bg-[var(--color-button-primary)] px-2 text-[14px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                className="ui-control flex h-9 items-center justify-center gap-1 rounded-control bg-[var(--color-button-primary)] px-3 text-[14px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {sending ? <Spinner size={15} tone="inherit" /> : <Send size={15} strokeWidth={1.75} />}
                 {sending ? 'Sending…' : 'Send report'}

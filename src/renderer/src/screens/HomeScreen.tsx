@@ -671,10 +671,11 @@ function CaptureCard({
           onBlur={() => setDurationText(String(clampAdhocDurationMinutes(durationText)))}
           className="ui-control h-9 w-16 shrink-0 rounded-control border border-edge-tertiary bg-bg-secondary px-2 text-center text-[14px] text-content-primary focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
         />
-        <span className="min-w-0 truncate text-[12px] text-content-tertiary">
-          minutes · a reminder offers Extend 5 minutes before the end
-        </span>
+        <span className="shrink-0 text-[12px] text-content-tertiary">minutes</span>
       </div>
+      <p className="m-0 mt-1.5 text-[12px] text-content-tertiary">
+        A reminder offers Extend 5 minutes before the end.
+      </p>
       <div className="mt-4 flex items-start gap-2.5">
         <div className="w-[88px] shrink-0 pt-1.5">
           <span className="flex items-center gap-1.5 text-[13px] font-medium text-content-primary">

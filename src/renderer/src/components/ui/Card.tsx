@@ -17,7 +17,9 @@ export function Card({
    */
   variant?: 'lift' | 'flat'
 }): JSX.Element {
-  const surface = variant === 'flat' ? 'bg-transparent p-5' : 'bg-bg-primary p-3'
+  // `flat` has no padding of its own: the shell owns the gutter so every screen
+  // — Home, Settings, Recording — is inset by the same amount.
+  const surface = variant === 'flat' ? 'bg-transparent p-0' : 'bg-bg-primary p-3'
   return <section className={`rounded-card ${surface} ${className}`}>{children}</section>
 }
 
