@@ -45,3 +45,4 @@ build/meeting-notetaker-backend/
 **/.pytest_cache/
 .shots/
 
+.vite-preview/
