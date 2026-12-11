@@ -1942,7 +1942,7 @@ function App(): JSX.Element {
       ? { kind: 'checking' }
       : gateFailure ?? (currentPerson ? { kind: 'not-enrolled' } : { kind: 'checking' })
     return (
-      <div className="relative flex h-full flex-col items-center justify-center bg-page px-6">
+      <div className="relative h-full bg-page">
         <EnrolmentGateScreen
           view={gateView}
           onSignIn={() => void signInAgain()}

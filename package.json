@@ -15,6 +15,7 @@
     "dev:ui": "electron-vite --mode ui-preview",
     "dev:safe": "node scripts/launch-dev.cjs",
     "dev:ui:safe": "node scripts/launch-dev.cjs --mode ui-preview",
+    "dev:states": "electron-vite --mode ui-states",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "start": "electron-vite preview",

@@ -43,6 +43,17 @@ interface AcceptedClip {
 }
 
 export function EnrollmentModal({ person, onClose, onEnrolled, required = false }: Props): JSX.Element {
+  // The wizard is an overlay, so the frame underneath keeps the window sized to
+  // the gate card and clips it. Ask for room while open, and tell the frame to
+  // re-measure when it closes — otherwise the window stays at wizard height.
+  useEffect(() => {
+    // Ask the frame to reserve room: this overlay is taller than the gate card
+    // underneath, and the frame is what sizes the window.
+    window.dispatchEvent(new CustomEvent('mn:overlay-open', { detail: { height: 480 } }))
+    return () => {
+      window.dispatchEvent(new Event('mn:overlay-close'))
+    }
+  }, [])
   const [step, setStep] = useState<WizardStep>('welcome')
   const [clips, setClips] = useState<Array<AcceptedClip | null>>([null, null, null])
   const [state, setState] = useState<RecState>('idle')
@@ -228,8 +239,11 @@ export function EnrollmentModal({ person, onClose, onEnrolled, required = false 
     (step.startsWith('sample-') && !currentClip)
 
   return (
-    <div className="ui-backdrop fixed inset-0 z-[80] flex items-center justify-center bg-[var(--color-background-modal)] p-6">
-      <div className="ui-enter w-full max-w-[480px] aspect-square max-h-full overflow-hidden rounded-lg border-[0.5px] border-edge-secondary bg-bg-primary flex flex-col">
+    <div className="ui-backdrop fixed inset-0 z-[80] flex items-center justify-center bg-[var(--color-background-modal)] p-5">
+      {/* Opaque surface: bg-primary is a 4% tint, so the gate screen behind was
+          legible through the wizard. No aspect-square either — it forced a
+          square card and clipped the content to the shorter side. */}
+      <div className="ui-enter flex max-h-full w-full max-w-[480px] flex-col overflow-hidden rounded-card border border-edge-secondary bg-[var(--color-background-popover)]">
         <div className="border-b-[0.5px] border-edge-tertiary px-5 py-4">
           <div className="flex items-start justify-between gap-4">
             <div>
