@@ -92,13 +92,19 @@ HTML does. Do not replace these charcoal surfaces with the older blue-cast
 
 Every screen sits in an app shell:
 
-- **Integrated title bar** (40px): the Electron Window Controls Overlay places
-  native Windows minimize, maximize/restore, and close controls in the same bar
-  as the app chrome. App/home sits on the left, compact recording or processing
-  status in the centre, and Settings plus the user avatar immediately before
-  the reserved native-controls area on the right. Empty regions remain
-  draggable; app controls are explicitly non-draggable. The native overlay
-  colour and symbols must follow the resolved light or dark theme.
+- **Title strip** (40px): Windows' own minimize, maximize/restore and close
+  glyphs sit in this strip, drawn by the Electron Window Controls Overlay. They
+  cannot be moved or restyled — only their fill, symbol colour and height are
+  ours to set — so the strip's fill must equal the resolved page background and
+  the band disappears into the canvas. The strip carries exactly two things:
+  the drag region and live recording or processing status. Brand, Settings and
+  the user avatar are **not** in it; they live in the shell footer (below).
+  Empty regions remain draggable; app controls are explicitly non-draggable.
+  See `docs/decisions/2026-12-11-merged-window-chrome.md`.
+- **Shell footer**: a quiet right-aligned row at the bottom of every screen
+  holding the Settings control and the signed-in user's avatar. It is chrome,
+  not content: `AppShell` measures it and adds its height to the compact-window
+  sizing call so nothing is clipped.
 - **No sidebar**: primary navigation is intentionally absent from the compact
   audio-first workflow.
 - **Content area**: max content width 620px with 16px outer padding. The
@@ -117,10 +123,12 @@ Every screen sits in an app shell:
 
 ## Component inventory
 
-- `AppShell` — compact top bar + centered content slot; no navigation rail
-- `TopBar` — integrated draggable title bar; brand/home affordance; quiet
-  processing detail or compact live recording timer; Settings and user avatar;
-  reserved space for native Windows controls
+- `AppShell` — merged title strip, centered content slot, and the footer that
+  holds Settings and the avatar; no navigation rail
+- `TopBar` — merged draggable title strip: live recording timer or quiet
+  processing detail, and nothing else. Reserves the native-controls area
+- `ShellFooter` — right-aligned Settings control and user avatar, rendered by
+  `AppShell` on every screen
 - `CaptureCard` — “Manual capture” eyebrow, meeting title, optional attendee
   disclosure and chips, then equal-width Upload recording and Start recording
   actions

@@ -1,44 +1,36 @@
 import { useEffect, useState } from 'react'
-import { AudioLines, Settings } from 'lucide-react'
 import { Spinner } from '../ui/Spinner'
 
+/**
+ * The top strip is now only two things: a drag region, and live recording
+ * status. Brand, Settings and the avatar moved into the shell footer so the top
+ * of the window reads as a plain edge rather than a toolbar.
+ *
+ * Windows still owns the minimise/maximise/close glyphs in the same strip — see
+ * `titleBarOverlay` in src/main/window.ts — so the padding-right reserved for
+ * them stays. We cannot move or restyle those, only merge their fill into the
+ * canvas, which is what makes this look borderless without losing snap layouts.
+ */
 interface TopBarProps {
-  settingsActive?: boolean
   recordingState?: 'idle' | 'recording' | 'processing'
   statusText?: string | null
   statusDetail?: string | null
   recordingStartedAt?: number | null
   recordingPausedAt?: number | null
   recordingPausedAccum?: number
-  onOpenHome: () => void
-  onOpenSettings: () => void
   onOpenRecording?: (() => void) | null
-  userName?: string
 }
 
 export function TopBar({
-  settingsActive = false,
   recordingState = 'idle',
   statusText,
   statusDetail,
   recordingStartedAt,
   recordingPausedAt = null,
   recordingPausedAccum = 0,
-  onOpenHome,
-  onOpenSettings,
-  onOpenRecording,
-  userName
+  onOpenRecording
 }: TopBarProps): JSX.Element {
   const [now, setNow] = useState(Date.now())
-  const initials = userName
-    ? userName
-        .split(' ')
-        .map((part) => part[0])
-        .filter(Boolean)
-        .slice(0, 2)
-        .join('')
-        .toUpperCase()
-    : '?'
   const recording = recordingState === 'recording'
   const processing = recordingState === 'processing'
   const visibleStatus =
@@ -59,32 +51,19 @@ export function TopBar({
 
   return (
     <header
-      className="mn-topbar grid h-10 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-edge-tertiary bg-[var(--color-background-chrome)] px-3"
+      className="mn-topbar flex h-10 shrink-0 items-center justify-center px-3"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
-      <button
-        type="button"
-        onClick={onOpenHome}
-        className="ui-control flex min-w-0 items-center gap-[7px] justify-self-start rounded-md pr-2 text-content-primary hover:text-content-info"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        aria-label="Go to home"
-      >
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-brand-navy text-white">
-          <AudioLines size={16} strokeWidth={1.75} />
-        </span>
-        <span className="mn-brand-label truncate text-[14px] font-medium">Meeting Notetaker</span>
-      </button>
-
       {visibleStatus ? (
         <button
           type="button"
           disabled={!recording || !onOpenRecording}
           onClick={recording ? onOpenRecording ?? undefined : undefined}
-          className={`ui-control flex min-w-0 max-w-full items-center justify-center gap-[7px] justify-self-center rounded-md px-2.5 py-1 text-[12px] ${
+          className={`flex min-w-0 max-w-full items-center justify-center gap-[7px] rounded-[10px] px-2.5 py-1 text-[12px] ${
             recording
               ? 'bg-bg-warning text-content-primary hover:opacity-90'
               : 'text-content-secondary'
-          } disabled:cursor-default`}
+          } disabled:cursor-default ${recording ? 'ui-control' : ''}`}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           {recording ? (
@@ -109,35 +88,10 @@ export function TopBar({
           ) : null}
         </button>
       ) : (
-        <span />
+        // Nothing to say, but the drag region still needs to be reachable by
+        // assistive tech as a landmark rather than an empty div.
+        <span className="sr-only">Meeting Notetaker window</span>
       )}
-
-      <div
-        data-no-drag
-        className="flex items-center gap-[7px] justify-self-end"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
-        <button
-          type="button"
-          title="Settings"
-          aria-label="Open settings"
-          aria-pressed={settingsActive}
-          onClick={onOpenSettings}
-          className={`ui-control flex h-8 w-8 items-center justify-center rounded-md ${
-            settingsActive
-              ? 'bg-bg-info text-content-info'
-              : 'text-content-tertiary hover:bg-bg-tertiary hover:text-content-secondary'
-          }`}
-        >
-          <Settings size={17} strokeWidth={1.75} />
-        </button>
-        <div
-          className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-navy text-[11px] font-medium text-white"
-          title={userName ?? 'Signed-in user'}
-        >
-          {initials}
-        </div>
-      </div>
     </header>
   )
 }

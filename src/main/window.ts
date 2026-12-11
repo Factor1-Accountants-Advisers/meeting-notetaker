@@ -19,14 +19,25 @@ const TITLE_BAR_HEIGHT = 40
 
 type TitleBarTheme = 'light' | 'dark'
 
+const windowBackground = (theme: TitleBarTheme): string =>
+  theme === 'dark' ? '#181818' : '#ffffff'
+
+/**
+ * Windows paints its minimise/maximise/close glyphs inside this overlay and
+ * will not let us move or restyle them — only choose the fill, the symbol colour
+ * and the height. Setting the fill to the canvas colour is therefore how the
+ * title bar stops reading as a band: the strip still exists (Windows owns the
+ * height of its own buttons), it just no longer paints a second surface.
+ *
+ * The app's own controls moved into the shell footer for the same reason. The
+ * only thing left up here is live recording status, which is why the whole
+ * strip can afford to disappear into the page.
+ */
 const titleBarOverlay = (theme: TitleBarTheme): Electron.TitleBarOverlay => ({
-  color: theme === 'dark' ? '#2f2f2f' : '#e8e8e9',
+  color: windowBackground(theme),
   symbolColor: theme === 'dark' ? '#ffffff' : '#1a1c1f',
   height: TITLE_BAR_HEIGHT
 })
-
-const windowBackground = (theme: TitleBarTheme): string =>
-  theme === 'dark' ? '#181818' : '#ffffff'
 
 let appIsQuitting = false
 app.on('before-quit', () => {
