@@ -455,12 +455,17 @@ async function rendererChecks(checks: string[]): Promise<void> {
   status = ABSENT
   personEnrolled = false
   win = await openWithStoredUser(STORED)
-  await until(async () => (await text(win)).includes('Voiceprint required'), 'R4 voiceprint required')
+  // The gate card is no longer drawn behind the enrolment wizard: when an
+  // unenrolled person signs in, the wizard *is* the screen. R4's point still
+  // holds — a genuine absence must read as a voiceprint requirement, never as an
+  // auth problem — so it now asserts the wizard's own framing.
+  await until(async () => (await text(win)).includes('Welcome to Notetaker'), 'R4 voiceprint setup screen')
   const r4 = await text(win)
+  assert.match(r4, /voiceprint/i, 'R4 names the voiceprint requirement')
   assert.doesNotMatch(r4, /Sign in again|Try again|Couldn’t check/, 'R4 genuine absence has its own wording')
   assert.deepEqual(apiCalls('/enroll'), [], 'R4 nothing enrolled without the user')
   win.destroy()
-  checks.push('renderer: confirmed absence alone shows "Voiceprint required"')
+  checks.push('renderer: confirmed absence opens the enrolment wizard, not an auth error')
 
   // R5 — signed in, central store unreachable: retry wording after backoff.
   authSignedIn = true
