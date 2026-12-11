@@ -6,6 +6,7 @@ import {
   Check,
   ChevronRight,
   CircleCheck,
+  Download,
   Fingerprint,
   LogOut,
   MessageSquareWarning,
@@ -356,14 +357,9 @@ export function SettingsScreen({
               label="Automatic updates"
               hint="Install approved updates when the app restarts"
             >
-              <Toggle
-                checked
-                disabled={false}
-                busy={false}
-                readOnly
-                ariaLabel="Automatic updates"
-                onChange={() => undefined}
-              />
+              {/* Not a control: updates always install on restart. Drawn as a
+                  switch it looked operable, and clicking it did nothing. */}
+              <span className="text-[14px] text-content-secondary">Always on</span>
             </SettingRow>
           </SettingsGroup>
 
@@ -698,7 +694,15 @@ function UpdateCheck({ previewMode }: { previewMode: boolean }): JSX.Element {
       onClick={() => void check()}
       className="ui-control flex items-center gap-1.5 rounded-md py-1 text-[14px] text-content-secondary hover:text-content-primary disabled:opacity-45"
     >
-      <CircleCheck size={15} className="text-[var(--color-status-ok)]" />
+      {busy ? (
+        <Spinner size={14} />
+      ) : status === 'Update check unavailable' ? (
+        <AlertTriangle size={15} strokeWidth={1.75} className="text-content-warning" />
+      ) : status === 'Downloading' ? (
+        <Download size={15} strokeWidth={1.75} className="text-content-info" />
+      ) : (
+        <CircleCheck size={15} className="text-[var(--color-status-ok)]" />
+      )}
       {busy ? 'Checking…' : status}
     </button>
   )

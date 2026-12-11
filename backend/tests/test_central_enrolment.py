@@ -369,6 +369,7 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
                 patch("app.routers.people.central_enrolment_required", return_value=True):
             mock_get_settings.return_value = self._patched_settings()
             mock_provider.return_value.create_voiceprints.return_value = ["vp-test", "vp-test", "vp-test"]
+            mock_provider.return_value.model_version = "precision-2"
 
             person = await enroll(
                 "joseph@factor1.com.au",
@@ -402,6 +403,7 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
                 patch("app.routers.people.central_enrolment_required", return_value=True):
             mock_get_settings.return_value = self._patched_settings()
             mock_provider.return_value.create_voiceprints.return_value = ["vp-test", "vp-test", "vp-test"]
+            mock_provider.return_value.model_version = "precision-2"
             get_storage_api_client().fail_next = True
 
             with self.assertRaises(HTTPException) as ctx:
@@ -436,6 +438,7 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
                 patch("app.routers.people.central_enrolment_required", return_value=False):
             mock_get_settings.return_value = self._patched_settings()
             mock_provider.return_value.create_voiceprints.return_value = ["vp-test", "vp-test", "vp-test"]
+            mock_provider.return_value.model_version = "precision-2"
 
             person = await enroll(
                 "joseph@factor1.com.au",
@@ -460,6 +463,7 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
                 patch("app.routers.people.central_enrolment_required", return_value=True):
             mock_get_settings.return_value = self._patched_settings()
             mock_provider.return_value.create_voiceprints.return_value = ["vp-test", "vp-test", "vp-test"]
+            mock_provider.return_value.model_version = "precision-2"
 
             person = await enroll(
                 "Joseph@Factor1.com.au",

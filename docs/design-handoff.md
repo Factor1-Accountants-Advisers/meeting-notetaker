@@ -92,28 +92,32 @@ HTML does. Do not replace these charcoal surfaces with the older blue-cast
 
 Every screen sits in an app shell:
 
-- **Title strip** (40px): Windows' own minimize, maximize/restore and close
-  glyphs sit in this strip, drawn by the Electron Window Controls Overlay. They
-  cannot be moved or restyled — only their fill, symbol colour and height are
-  ours to set — so the strip's fill must equal the resolved page background and
-  the band disappears into the canvas. The strip carries exactly two things:
-  the drag region and live recording or processing status. The app's own
-  controls are **not** in it: Settings and the signed-in avatar sit in the
-  capture card's top-right corner (below). Empty regions remain draggable; app
-  controls are explicitly non-draggable.
-  See `docs/decisions/2026-12-11-merged-window-chrome.md`.
-- **No shell footer, no sidebar.** There is no chrome row of our own anywhere:
-  the window is the surface and the content owns the whole area. Primary
-  navigation is intentionally absent from the compact audio-first workflow.
-- **Content area**: no outer padding — the first card runs edge to edge — and a
-  620px maximum width. The Electron window measures the active screen and
-  adjusts its content height, with a 320px minimum and 680px cap. Longer views
-  scroll within the window.
-- **Window surface**: `--page-bg` is `#242424` (dark) / `#f4f4f4` (light), which
-  is exactly what the card tint composites to over the old canvas. The Home
-  capture card therefore uses `Card variant="flat"` (no fill, 16px padding) and
-  reads as the window itself. Any gutter between card and window edge shows up as
-  the black band the merge removed, so keep it at zero.
+- **Frameless panel, no title bar.** The window is `frame: false` and
+  `transparent: true`; the renderer paints the surface on `#root` — 16px radius,
+  1px edge, one outer shadow, opaque per theme, inset 8px inside the window so
+  the shadow is not clipped. There is no Window Controls Overlay: Windows draws
+  none of our chrome, so every control is ours.
+  See `docs/decisions/2026-12-11-floating-panel-window.md`.
+- **Panel controls**: minimise and close, 28px targets, top-right. On screens
+  without their own header (`WindowControls`); on Home and Settings the header
+  row carries `PanelControls` instead — avatar, minimise, Settings, close.
+  Close runs `BrowserWindow.close()`, so it hides to tray, never quits. The
+  whole panel body is a drag region; buttons, inputs, menus and dialogs opt out,
+  and dragging is suppressed while a menu or modal is open.
+- **No shell footer, no sidebar.** The window is the surface and the content owns
+  the whole area. Primary navigation is intentionally absent from the compact
+  audio-first workflow.
+- **Content area**: a 16px gutter owned by the shell (`AppShell`), 620px maximum
+  width. The window measures the active screen and adjusts its content height,
+  320px minimum and 900px cap, clamped to the work area. Longer views scroll.
+  Do not put the gutter back on individual cards — Settings and Recording would
+  lose it again.
+- **Window surface**: `--page-bg` is `#242424` (dark) / `#f4f4f4` (light). The
+  Home capture card is `Card variant="flat"` and reads as the window itself.
+- **Pre-shell screens** (sign-in, enrolment gate, enrolment wizard) render
+  outside `AppShell` and use `AuthFrame`: the same controls, the same gutter, and
+  content-sized height. The frame centres content in the *panel*, not in the
+  space left under the controls band, hence the mirrored empty band beneath.
 - **Card**: translucent `bg-primary`, no default border or shadow, 20px radius,
   and 12px padding (`variant="flat"` drops the fill and pads 16px). Use 1px
   separators inside cards where rows need structure.
@@ -128,13 +132,16 @@ Every screen sits in an app shell:
 
 ## Component inventory
 
-- `AppShell` — merged title strip plus a full-bleed content slot; no footer, no
-  navigation rail
-- `TopBar` — merged draggable title strip: live recording timer or quiet
-  processing detail, and nothing else. Reserves the native-controls area
-- `CaptureCard` — `Card variant="flat"`: the window surface itself. Carries
-  Settings and the signed-in avatar in its top-right corner, where the mic mark
-  used to sit; that corner is the only place app-level controls live
+- `AppShell` — chrome row when one is needed, content slot with the 16px gutter,
+  no footer, no navigation rail
+- `TopBar` — the chrome row: live recording timer or quiet processing detail,
+  plus minimise/close on screens whose own header does not carry them
+- `WindowControls` — minimise and close only, for screens with no header
+- `PanelControls` — avatar, minimise, Settings, close, for Home and Settings
+- `AuthFrame` — the pre-shell equivalent of `AppShell`: controls, gutter, and
+  content-sized height for sign-in, the gate and the wizard
+- `CaptureCard` — `Card variant="flat"`: the window surface itself, with the
+  meeting title, duration, attendee field and the two capture actions
 - `CaptureCard` — “Manual capture” eyebrow, meeting title, optional attendee
   disclosure and chips, then equal-width Upload recording and Start recording
   actions

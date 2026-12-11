@@ -1,4 +1,7 @@
 import { useState } from 'react'
+
+/** One action-button style for every notice card (they had five drifted copies). */
+const NOTICE_ACTION = 'rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -274,7 +277,7 @@ function BlobDeliveryNoticeCard({
             <button
               type="button"
               disabled={notice.retrying}
-              className="rounded-sm border-[0.5px] border-current px-2 py-1 text-[12px] opacity-85 hover:opacity-100 focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
+              className="rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
               onClick={() => onRetry(notice.meetingId, notice.title)}
             >
               {notice.retrying ? 'Retrying…' : 'Retry upload'}
@@ -317,7 +320,7 @@ function InterruptedRecordingNotice({
       })
 
   return (
-    <div className="rounded-md border-[0.5px] border-edge-secondary bg-bg-warning px-3 py-2.5 text-content-warning">
+    <div className="rounded-lg border border-edge-warning bg-bg-warning px-3 py-2.5 text-content-warning">
       <div className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 shrink-0" size={16} strokeWidth={1.75} />
         <div className="min-w-0 flex-1">
@@ -331,7 +334,7 @@ function InterruptedRecordingNotice({
           {onRecover && (
             <button
               type="button"
-              className="rounded-sm border-[0.5px] border-current px-2 py-1 text-[12px] opacity-85 hover:opacity-100"
+              className="rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info"
               onClick={() => onRecover(entry.key)}
             >
               Upload for transcription
@@ -373,7 +376,7 @@ function UnuploadedRecordingNotice({
       })
 
   return (
-    <div className="rounded-md border-[0.5px] border-edge-secondary bg-bg-warning px-3 py-2.5 text-content-warning">
+    <div className="rounded-lg border border-edge-warning bg-bg-warning px-3 py-2.5 text-content-warning">
       <div className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 shrink-0" size={16} strokeWidth={1.75} />
         <div className="min-w-0 flex-1">
@@ -387,7 +390,7 @@ function UnuploadedRecordingNotice({
           {onRetry && (
             <button
               type="button"
-              className="rounded-sm border-[0.5px] border-current px-2 py-1 text-[12px] opacity-85 hover:opacity-100"
+              className="rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info"
               onClick={() => onRetry(entry.meetingId, entry.title)}
             >
               Upload for transcription
@@ -430,10 +433,10 @@ function InviteeResurfacedNotice({
     ? 'border-edge-info bg-bg-info text-content-info'
     : 'border-edge-success bg-bg-success text-content-success'
   const buttonClass =
-    'rounded-sm border-[0.5px] border-current px-2 py-1 text-[12px] opacity-85 hover:opacity-100'
+    NOTICE_ACTION
 
   return (
-    <div className={`rounded-md border-[0.5px] px-3 py-2.5 ${toneClass}`}>
+    <div className={`rounded-lg border px-3 py-2.5 ${toneClass}`}>
       <div className="flex items-start gap-2">
         <div className="mt-0.5 shrink-0">
           {unfinished ? (
@@ -536,10 +539,10 @@ function PostCaptureNotice({
   const namesLine = awaiting ? inviteeNamesLine(invitees) : null
   const sendLater = notice.state === 'ready' && invitees.length > 0
   const buttonClass =
-    'rounded-sm border-[0.5px] border-current px-2 py-1 text-[12px] opacity-85 hover:opacity-100'
+    NOTICE_ACTION
 
   return (
-    <div className={`rounded-md border-[0.5px] px-3 py-2.5 ${toneClass}`}>
+    <div className={`rounded-lg border px-3 py-2.5 ${toneClass}`}>
       <div className="flex items-start gap-2">
         <div className="mt-0.5 shrink-0">{icon}</div>
         <div className="min-w-0 flex-1">

@@ -335,7 +335,7 @@ async def enroll(
         employee_id=employee_id,
         display_name=person.display_name,
         voiceprints=provider_voiceprints,
-        model_version=settings.pyannote_model_version,
+        model_version=enrolment_provider.model_version,
         enrolled_at=datetime.now(timezone.utc).isoformat(),
     )
     voiceprint_repo.enroll(voiceprint)
@@ -349,7 +349,7 @@ async def enroll(
             display_name=person.display_name,
             voiceprints=provider_voiceprints,
             sample_sources=body.sample_sources or ["recorded"] * 3,
-            model_version=settings.pyannote_model_version,
+            model_version=enrolment_provider.model_version,
             consent_recorded_at=consent_recorded_at,
         )
         try:
@@ -368,7 +368,7 @@ async def enroll(
 
     # Update person enrollment state.
     person.enrolled = True
-    person.model_version = settings.pyannote_model_version
+    person.model_version = enrolment_provider.model_version
     person.reenrollment_required = False
 
     # Biometric action — always audit-logged (requirements §7).
