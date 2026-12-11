@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
+import { GripHorizontal } from 'lucide-react'
 import { Spinner } from '../ui/Spinner'
+import { WindowControls } from './WindowControls'
 
 /**
- * The top strip is now only two things: a drag region, and live recording
- * status. Brand, Settings and the avatar moved into the shell footer so the top
- * of the window reads as a plain edge rather than a toolbar.
+ * The top row of the floating panel: the panel's own minimise/close on the
+ * left, live recording status in the centre, and an empty column on the right
+ * that mirrors the controls so the status stays centred.
  *
- * Windows still owns the minimise/maximise/close glyphs in the same strip — see
- * `titleBarOverlay` in src/main/window.ts — so the padding-right reserved for
- * them stays. We cannot move or restyle those, only merge their fill into the
- * canvas, which is what makes this look borderless without losing snap layouts.
+ * This is not a title bar. The window is frameless (src/main/window.ts) and the
+ * whole panel surface is the drag region (#root in assets/index.css); this row
+ * is simply where the panel's chrome lives. With no status to show, the centre
+ * carries a grip mark so the panel visibly reads as something you can pick up.
  */
 interface TopBarProps {
   recordingState?: 'idle' | 'recording' | 'processing'
@@ -20,6 +22,9 @@ interface TopBarProps {
   recordingPausedAccum?: number
   onOpenRecording?: (() => void) | null
 }
+
+/** Height of the row in px (h-10). AppShell adds it to the window size request. */
+export const TOP_BAR_HEIGHT = 40
 
 export function TopBar({
   recordingState = 'idle',
@@ -50,48 +55,58 @@ export function TopBar({
   }, [recording, recordingPausedAt])
 
   return (
-    <header
-      className="mn-topbar flex h-10 shrink-0 items-center justify-center px-3"
-      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-    >
-      {visibleStatus ? (
-        <button
-          type="button"
-          disabled={!recording || !onOpenRecording}
-          onClick={recording ? onOpenRecording ?? undefined : undefined}
-          className={`flex min-w-0 max-w-full items-center justify-center gap-[7px] rounded-[10px] px-2.5 py-1 text-[12px] ${
-            recording
-              ? 'bg-bg-warning text-content-primary hover:opacity-90'
-              : 'text-content-secondary'
-          } disabled:cursor-default ${recording ? 'ui-control' : ''}`}
-          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        >
-          {recording ? (
-            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--color-button-stop)]" />
-          ) : processing ? (
-            <Spinner size={14} />
-          ) : null}
-          <span className="min-w-0 truncate">
-            {processing ? (
-              <strong className="font-medium text-content-primary">{visibleStatus}</strong>
-            ) : recording ? (
-              <span className="mn-recording-label">{visibleStatus}</span>
-            ) : (
-              visibleStatus
-            )}
-            {processing && statusDetail ? (
-              <span className="mn-processing-detail text-content-tertiary"> · {statusDetail}</span>
+    // 58px side columns = two 28px controls + their 2px gap, mirrored on the
+    // right so the status pill is centred on the panel, not on the leftover.
+    <header className="grid h-10 shrink-0 grid-cols-[58px_minmax(0,1fr)_58px] items-center gap-2 px-2">
+      <WindowControls />
+      <div className="flex min-w-0 justify-center">
+        {visibleStatus ? (
+          <button
+            type="button"
+            disabled={!recording || !onOpenRecording}
+            onClick={recording ? onOpenRecording ?? undefined : undefined}
+            className={`flex min-w-0 max-w-full items-center justify-center gap-[7px] rounded-[10px] px-2.5 py-1 text-[12px] ${
+              recording
+                ? 'bg-bg-warning text-content-primary hover:opacity-90'
+                : 'text-content-secondary'
+            } disabled:cursor-default ${recording ? 'ui-control' : ''}`}
+          >
+            {recording ? (
+              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--color-button-stop)]" />
+            ) : processing ? (
+              <Spinner size={14} />
             ) : null}
-          </span>
-          {recordingElapsed ? (
-            <strong className="shrink-0 font-medium tabular-nums">{recordingElapsed}</strong>
-          ) : null}
-        </button>
-      ) : (
-        // Nothing to say, but the drag region still needs to be reachable by
-        // assistive tech as a landmark rather than an empty div.
-        <span className="sr-only">Meeting Notetaker window</span>
-      )}
+            <span className="min-w-0 truncate">
+              {processing ? (
+                <strong className="font-medium text-content-primary">{visibleStatus}</strong>
+              ) : recording ? (
+                <span className="mn-recording-label">{visibleStatus}</span>
+              ) : (
+                visibleStatus
+              )}
+              {processing && statusDetail ? (
+                <span className="mn-processing-detail text-content-tertiary"> · {statusDetail}</span>
+              ) : null}
+            </span>
+            {recordingElapsed ? (
+              <strong className="shrink-0 font-medium tabular-nums">{recordingElapsed}</strong>
+            ) : null}
+          </button>
+        ) : (
+          <>
+            {/* Decorative: the drag affordance is the whole panel; the grip
+                only makes it discoverable. */}
+            <GripHorizontal
+              size={16}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="text-content-tertiary opacity-60"
+            />
+            <span className="sr-only">Meeting Notetaker window</span>
+          </>
+        )}
+      </div>
+      <span aria-hidden="true" />
     </header>
   )
 }

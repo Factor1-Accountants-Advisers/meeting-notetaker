@@ -1,7 +1,8 @@
 # Merged window chrome — the title bar stops being a toolbar
 
 Date: 2026-12-11
-Status: Accepted
+Status: Superseded by `2026-12-11-floating-panel-window.md` (same day). The merge
+alone still read as a native window; the window is now frameless.
 
 ## Context
 

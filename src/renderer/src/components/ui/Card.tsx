@@ -10,8 +10,8 @@ export function Card({
   className?: string
   /**
    * `lift` is the default tinted surface. `flat` drops the fill and widens the
-   * padding, for a card that *is* the window surface — the Home capture card,
-   * which fills the shell edge to edge. Kept as a variant rather than a
+   * padding, for a card that *is* the panel surface — the Home capture card,
+   * which fills the floating panel edge to edge. Kept as a variant rather than a
    * className override because `bg-transparent` and `bg-bg-primary` have equal
    * specificity, so which one wins would depend on stylesheet order.
    */

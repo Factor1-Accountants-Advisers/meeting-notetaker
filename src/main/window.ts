@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeImage, nativeTheme, screen, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, screen, shell } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { logger } from './logger'
@@ -15,32 +15,6 @@ const DEFAULT_CONTENT_HEIGHT = 560
 const MIN_CONTENT_WIDTH = 400
 const MIN_CONTENT_HEIGHT = 320
 const MAX_CONTENT_HEIGHT = 680
-const TITLE_BAR_HEIGHT = 40
-
-type TitleBarTheme = 'light' | 'dark'
-
-const windowBackground = (theme: TitleBarTheme): string =>
-  // Must stay in step with --page-bg in assets/index.css: the window fill, the
-  // overlay fill and the app surface are one colour, which is what removes the
-  // band at the top and the frame around the card.
-  theme === 'dark' ? '#242424' : '#f4f4f4'
-
-/**
- * Windows paints its minimise/maximise/close glyphs inside this overlay and
- * will not let us move or restyle them — only choose the fill, the symbol colour
- * and the height. Setting the fill to the canvas colour is therefore how the
- * title bar stops reading as a band: the strip still exists (Windows owns the
- * height of its own buttons), it just no longer paints a second surface.
- *
- * The app's own controls moved into the shell footer for the same reason. The
- * only thing left up here is live recording status, which is why the whole
- * strip can afford to disappear into the page.
- */
-const titleBarOverlay = (theme: TitleBarTheme): Electron.TitleBarOverlay => ({
-  color: windowBackground(theme),
-  symbolColor: theme === 'dark' ? '#ffffff' : '#1a1c1f',
-  height: TITLE_BAR_HEIGHT
-})
 
 let appIsQuitting = false
 app.on('before-quit', () => {
@@ -49,8 +23,13 @@ app.on('before-quit', () => {
 
 export function createWindow(options: CreateWindowOptions = {}): void {
   const showOnReady = options.showOnReady ?? true
-  const initialTheme: TitleBarTheme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
   logger().info('[window] creating main window')
+  // The window is a floating panel: no native frame, no title strip, a fully
+  // transparent backing. The renderer draws the rounded surface, its shadow and
+  // its own minimise/close controls (components/shell/WindowControls.tsx), and
+  // owns the per-theme colour — so there is nothing theme-dependent left here.
+  // Transparent windows get no native shadow or corner rounding on Windows;
+  // both come from CSS (#root in assets/index.css).
   const mainWindow = new BrowserWindow({
     width: DEFAULT_CONTENT_WIDTH,
     height: DEFAULT_CONTENT_HEIGHT,
@@ -59,9 +38,13 @@ export function createWindow(options: CreateWindowOptions = {}): void {
     useContentSize: true,
     show: false,
     autoHideMenuBar: true,
-    titleBarStyle: 'hidden',
-    titleBarOverlay: titleBarOverlay(initialTheme),
-    backgroundColor: windowBackground(initialTheme),
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    // A frameless panel has no maximise control, and Windows would otherwise
+    // maximise it on a double-click anywhere in the drag region.
+    maximizable: false,
+    fullscreenable: false,
     icon: loadWindowIcon(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.mjs'),
@@ -152,12 +135,19 @@ export function registerWindowSizingIpc(): void {
     targetWindow.setPosition(nextX, nextY)
   })
 
-  ipcMain.on('window:set-titlebar-theme', (event, theme: TitleBarTheme) => {
-    if (theme !== 'light' && theme !== 'dark') return
+  // The panel's own minimise and close buttons. Close goes through
+  // BrowserWindow.close() so it hits the same 'close' handler as Alt+F4 and the
+  // taskbar: hide to tray unless the app is quitting. Quit semantics unchanged.
+  ipcMain.on('window:minimize', (event) => {
     const targetWindow = BrowserWindow.fromWebContents(event.sender)
     if (!targetWindow || targetWindow.isDestroyed()) return
-    targetWindow.setTitleBarOverlay(titleBarOverlay(theme))
-    targetWindow.setBackgroundColor(windowBackground(theme))
+    targetWindow.minimize()
+  })
+
+  ipcMain.on('window:close', (event) => {
+    const targetWindow = BrowserWindow.fromWebContents(event.sender)
+    if (!targetWindow || targetWindow.isDestroyed()) return
+    targetWindow.close()
   })
 }
 

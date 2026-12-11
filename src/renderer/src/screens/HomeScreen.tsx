@@ -635,8 +635,9 @@ function CaptureCard({
           <p className="mb-0.5 mt-0 text-[12px] text-content-tertiary">Manual capture</p>
           <h2 className="m-0 text-[20px] font-medium text-content-primary">New meeting</h2>
         </div>
-        {/* The window keeps no chrome of its own, so the two app-level controls
-            sit where the mic mark used to: top-right of the card. */}
+        {/* The two app-level controls own the card's top-right corner. The
+            panel's minimise/close sit top-left (shell/WindowControls) so the
+            two clusters never stack into one toolbar. */}
         <div className="flex items-center gap-1.5">
           {onOpenSettings ? (
             <button

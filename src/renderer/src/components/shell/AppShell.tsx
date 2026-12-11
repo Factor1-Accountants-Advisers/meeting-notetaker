@@ -1,19 +1,31 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { TopBar } from './TopBar'
+import { TOP_BAR_HEIGHT, TopBar } from './TopBar'
 
 /**
- * Shell: a merged title strip (drag + live status only), then the content.
+ * Shell for the floating panel: the panel's top row (window controls + live
+ * status), then the content. No footer, no navigation.
  *
- * There is no footer and no navigation. Windows owns the minimise/maximise/close
- * glyphs and will not let them move (docs/decisions/2026-12-11-merged-window-chrome.md),
- * so instead of competing with them the shell gives the content the whole window:
- * the Home capture card runs edge to edge and carries the app-level controls in
- * its own top-right corner.
+ * The window itself is frameless and transparent (src/main/window.ts). The
+ * rounded, shadowed surface is #root (assets/index.css), so the boot, sign-in
+ * and enrolment screens — which render outside this shell — sit on the same
+ * panel. The whole surface is a drag region; interactive elements opt out.
  *
- * The horizontal padding is deliberately zero. The window surface and the card
- * surface are the same colour, so any gutter would show up as the black band we
- * removed.
+ * The Home capture card is `Card variant="flat"` and runs edge to edge on the
+ * panel surface, carrying Settings and the avatar in its own top-right corner.
  */
+
+/**
+ * Transparent margin between the window edge and the panel, in px, so the
+ * panel's outer shadow has room to render. Must equal --panel-inset in
+ * assets/index.css.
+ */
+const PANEL_INSET = 8
+
+/** The panel's 1px edge (border on #root). */
+const PANEL_EDGE = 1
+
+/** Space the content is centred in, beyond its own height (as before). */
+const CONTENT_BREATHING_ROOM = 40
 interface AppShellProps {
   recordingState?: 'idle' | 'recording' | 'processing'
   statusText?: string | null
@@ -36,6 +48,7 @@ export function AppShell({
   children
 }: AppShellProps): JSX.Element {
   const contentRef = useRef<HTMLDivElement>(null)
+  const scrollerRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     const content = contentRef.current
@@ -46,9 +59,12 @@ export function AppShell({
       window.cancelAnimationFrame(frame)
       frame = window.requestAnimationFrame(() => {
         const contentHeight = Math.ceil(content.getBoundingClientRect().height)
-        // 40 = title strip; the second 40 is the strip's own breathing room, as
-        // before. No footer term: the footer no longer exists.
-        window.api.setCompactWindowHeight(40 + 40 + contentHeight)
+        // Window content height = shadow margin and 1px edge above and below
+        // the panel + the panel's top row + breathing room + the screen
+        // itself. Main clamps the result to 320–680px.
+        window.api.setCompactWindowHeight(
+          (PANEL_INSET + PANEL_EDGE) * 2 + TOP_BAR_HEIGHT + CONTENT_BREATHING_ROOM + contentHeight
+        )
       })
     }
     const observer = new ResizeObserver(syncWindowHeight)
@@ -59,6 +75,24 @@ export function AppShell({
       observer.disconnect()
       window.cancelAnimationFrame(frame)
     }
+  }, [])
+
+  // A scrolling area cannot also be a drag region (its scrollbar would move
+  // the window), so mark it while it overflows; CSS turns dragging off there.
+  useEffect(() => {
+    const scroller = scrollerRef.current
+    const content = contentRef.current
+    if (!scroller || !content) return
+
+    const syncOverflow = (): void => {
+      scroller.toggleAttribute('data-scrolls', scroller.scrollHeight > scroller.clientHeight + 1)
+    }
+    const observer = new ResizeObserver(syncOverflow)
+    observer.observe(scroller)
+    observer.observe(content)
+    syncOverflow()
+
+    return () => observer.disconnect()
   }, [])
 
   return (
@@ -72,7 +106,7 @@ export function AppShell({
         recordingPausedAccum={recordingPausedAccum}
         onOpenRecording={onOpenRecording}
       />
-      <main className="min-h-0 flex-1 overflow-y-auto">
+      <main ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex min-h-full w-full max-w-[652px]">
           <div ref={contentRef} className="ui-enter my-auto w-full">
             {children}

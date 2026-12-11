@@ -1,6 +1,7 @@
 import type { JSX } from 'react'
 import { AudioLines } from 'lucide-react'
 import { Spinner } from '../ui/Spinner'
+import { WindowControls } from './WindowControls'
 
 /**
  * The first frame of the app, shown while main confirms a usable Microsoft
@@ -19,7 +20,12 @@ export function BootScreen({
   detail?: string
 }): JSX.Element {
   return (
-    <div className="ui-enter flex h-full flex-col items-center justify-center gap-3 bg-page px-6 text-center">
+    <div className="ui-enter relative flex h-full flex-col items-center justify-center gap-3 bg-page px-6 text-center">
+      {/* Same place as in the app shell's top row: the window is frameless, so
+          without these a hung sign-in check leaves nothing to close. */}
+      <div className="absolute left-2 top-1.5">
+        <WindowControls />
+      </div>
       <span className="flex h-12 w-12 items-center justify-center rounded-[14px] bg-brand-navy text-white">
         <AudioLines size={24} strokeWidth={1.75} />
       </span>
