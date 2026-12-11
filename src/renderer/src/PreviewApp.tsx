@@ -63,7 +63,7 @@ export function PreviewApp(): JSX.Element {
 
   return (
     <AppShell
-      windowControlsInContent={view === 'home'}
+      windowControlsInContent={view === 'home' || view === 'settings'}
       recordingState={recording ? 'recording' : processing ? 'processing' : 'idle'}
       statusText={
         recording

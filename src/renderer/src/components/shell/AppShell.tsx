@@ -23,9 +23,6 @@ const PANEL_INSET = 8
 
 /** The panel's 1px edge (border on #root). */
 const PANEL_EDGE = 1
-
-/** Space the content is centred in, beyond its own height (as before). */
-const CONTENT_BREATHING_ROOM = 40
 interface AppShellProps {
   recordingState?: 'idle' | 'recording' | 'processing'
   statusText?: string | null
@@ -74,11 +71,13 @@ export function AppShell({
       window.cancelAnimationFrame(frame)
       frame = window.requestAnimationFrame(() => {
         const contentHeight = Math.ceil(content.getBoundingClientRect().height)
-        // Window content height = shadow margin and 1px edge above and below
-        // the panel + the panel's top row + breathing room + the screen
-        // itself. Main clamps the result to 320–680px.
+        // Window content height = the transparent shadow margin and 1px edge
+        // above and below the panel + the chrome row when it exists + the screen
+        // itself. No breathing room: the panel's own padding is the only space
+        // around the content, so there is no dead band above or below it.
+        // Main clamps the result to 320–680px.
         window.api.setCompactWindowHeight(
-          (PANEL_INSET + PANEL_EDGE) * 2 + chromeRowHeight + CONTENT_BREATHING_ROOM + contentHeight
+          (PANEL_INSET + PANEL_EDGE) * 2 + chromeRowHeight + contentHeight
         )
       })
     }

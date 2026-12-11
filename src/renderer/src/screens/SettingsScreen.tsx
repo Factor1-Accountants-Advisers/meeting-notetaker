@@ -14,6 +14,7 @@ import {
   X
 } from 'lucide-react'
 import { Card } from '@renderer/components/ui/Card'
+import { PanelControls } from '@renderer/components/shell/PanelControls'
 import { Spinner } from '@renderer/components/ui/Spinner'
 import { SelectMenu, type SelectOption } from '@renderer/components/ui/SelectMenu'
 import { loadPrefs, savePrefs } from '@renderer/lib/prefs'
@@ -216,7 +217,12 @@ export function SettingsScreen({
     <>
       {page === 'main' ? (
         <div key="settings-main" className="ui-enter flex flex-col gap-3">
-          <SettingsHeader eyebrow="Preferences" title="Settings" onClose={onClose} />
+          <SettingsHeader
+            eyebrow="Preferences"
+            title="Settings"
+            onClose={onClose}
+            userName={userName}
+          />
 
           <div>
             <h3 className="mb-2 mt-0 text-[18px] font-medium text-content-primary">
@@ -311,29 +317,13 @@ export function SettingsScreen({
         </div>
       ) : (
         <div key="settings-advanced" className="ui-enter flex flex-col gap-3">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <button
-                type="button"
-                onClick={() => setPage('main')}
-                className="ui-control mb-0.5 flex items-center gap-1.5 rounded-md py-1 pr-2 text-[14px] text-content-secondary hover:text-content-primary"
-              >
-                <ArrowLeft size={15} />
-                Settings
-              </button>
-              <h2 className="m-0 text-[20px] font-medium text-content-primary">
-                App and advanced settings
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="ui-control flex min-h-7 items-center gap-1.5 rounded-control px-2 text-[14px] text-content-secondary hover:bg-bg-secondary hover:text-content-primary"
-            >
-              <X size={15} />
-              Close
-            </button>
-          </div>
+          <SettingsPageHeader
+            eyebrow="Settings"
+            title="App and advanced settings"
+            backLabel="Settings"
+            onBack={() => setPage('main')}
+            userName={userName}
+          />
 
           <SettingsGroup title="Appearance">
             <SettingRow label="Theme" hint="Match Windows or choose a fixed appearance">
@@ -432,26 +422,65 @@ export function SettingsScreen({
 function SettingsHeader({
   eyebrow,
   title,
-  onClose
+  onClose,
+  userName
 }: {
   eyebrow: string
   title: string
   onClose: () => void
+  userName?: string
 }): JSX.Element {
   return (
-    <div className="flex items-start justify-between">
-      <div>
-        <div className="mb-0.5 text-[12px] text-content-tertiary">{eyebrow}</div>
-        <h2 className="m-0 text-[20px] font-medium text-content-primary">{title}</h2>
+    <SettingsPageHeader
+      eyebrow={eyebrow}
+      title={title}
+      backLabel="Home"
+      onBack={onClose}
+      userName={userName}
+    />
+  )
+}
+
+/**
+ * One header for both Settings pages: back control on the left, page title, and
+ * the panel's own controls on the right.
+ *
+ * This replaces the old "× Close" affordance, which duplicated the panel's close
+ * in the same corner — two X glyphs, one meaning "back to Home" and one meaning
+ * "hide to tray". Now the X is unambiguously the window, and Home is a back
+ * arrow.
+ */
+function SettingsPageHeader({
+  eyebrow,
+  title,
+  backLabel,
+  onBack,
+  userName
+}: {
+  eyebrow: string
+  title: string
+  backLabel: string
+  onBack: () => void
+  userName?: string
+}): JSX.Element {
+  return (
+    <div className="mb-1 flex items-start justify-between gap-3">
+      <div className="flex min-w-0 items-start gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          title={`Back to ${backLabel.toLowerCase()}`}
+          aria-label={`Back to ${backLabel.toLowerCase()}`}
+          className="ui-control mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-content-tertiary hover:bg-bg-secondary hover:text-content-primary"
+        >
+          <ArrowLeft size={16} strokeWidth={1.75} />
+        </button>
+        <div className="min-w-0">
+          <div className="mb-0.5 text-[12px] text-content-tertiary">{eyebrow}</div>
+          <h2 className="m-0 text-[22px] font-medium leading-tight text-content-primary">{title}</h2>
+        </div>
       </div>
-      <button
-        type="button"
-        onClick={onClose}
-        className="ui-control flex min-h-7 items-center gap-1.5 rounded-control px-2 text-[14px] text-content-secondary hover:bg-bg-secondary hover:text-content-primary"
-      >
-        <X size={15} strokeWidth={1.75} />
-        Close
-      </button>
+      <PanelControls userName={userName} />
     </div>
   )
 }
@@ -505,7 +534,7 @@ function ReportProblemModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="report-title"
-        className="ui-enter w-full max-w-[400px] rounded-card bg-bg-primary p-3"
+        className="ui-enter w-full max-w-[440px] rounded-card border border-edge-secondary bg-[var(--color-background-popover)] p-4"
       >
         <div className="mb-3.5 flex items-start justify-between gap-4">
           <h2 id="report-title" className="m-0 text-[20px] font-medium text-content-primary">

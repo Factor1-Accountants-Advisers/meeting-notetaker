@@ -63,7 +63,9 @@
      window bounds. Must equal PANEL_INSET in components/shell/AppShell.tsx. */
   --panel-inset: 8px;
   --color-background-muted: rgba(26, 28, 31, 0.1);
-  --color-background-modal: color-mix(in srgb, var(--page-bg) 96%, var(--color-text-primary));
+  /* Modal scrim, not a fill: a translucent wash so the panel stays legible under
+     the dialog. It was page-96% opaque, which blanked the screen behind it. */
+  --color-background-modal: rgba(26, 28, 31, 0.22);
 }
 
 .dark {
@@ -98,6 +100,9 @@
   --panel-edge: rgba(255, 255, 255, 0.12);
   --panel-shadow: 0 4px 8px rgba(0, 0, 0, 0.45);
   --color-background-muted: rgba(255, 255, 255, 0.1);
+  /* Dark scrim: a black wash reads as "behind the dialog" on a near-black panel,
+     where the light theme's dark-grey wash would barely register. */
+  --color-background-modal: rgba(0, 0, 0, 0.5);
 }
 
 html,

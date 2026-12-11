@@ -2009,7 +2009,7 @@ function App(): JSX.Element {
 
   return (
     <AppShell
-      windowControlsInContent={view === 'home'}
+      windowControlsInContent={view === 'home' || view === 'settings'}
       recordingState={shellRecordingState}
       statusText={shellStatusText}
       statusDetail={shellStatusDetail}
