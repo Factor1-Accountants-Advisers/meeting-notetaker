@@ -2,18 +2,15 @@ import { useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronDown,
   Loader2,
   Mail,
   Mic,
-  Settings,
   Upload,
   Users,
   XCircle
 } from 'lucide-react'
 import { Spinner } from '@renderer/components/ui/Spinner'
-import { Avatar, initialsOf } from '@renderer/components/ui/Avatar'
-import { WindowControls } from '@renderer/components/shell/WindowControls'
+import { PanelControls } from '@renderer/components/shell/PanelControls'
 import { Card } from '@renderer/components/ui/Card'
 import {
   AttendeePicker,
@@ -625,43 +622,23 @@ function CaptureCard({
   const [title, setTitle] = useState('')
   const [durationText, setDurationText] = useState(String(ADHOC_DURATION_DEFAULT_MINUTES))
   const [attendees, setAttendees] = useState<ManualAttendee[]>([])
-  const [attendeesOpen, setAttendeesOpen] = useState(false)
   const hasTitle = title.trim().length > 0
   const canUpload = hasTitle && !recordingActive
 
   return (
     <Card variant="flat">
-      <div className="mb-3.5 flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          {/* The panel has no title bar, so its minimise/close live here, on the
-              same row as Settings and the avatar. That single row is what
-              removed the empty band that used to sit above this card. */}
-          <WindowControls />
-          <div className="min-w-0">
-            <p className="mb-0.5 mt-0 text-[12px] text-content-tertiary">Manual capture</p>
-            <h2 className="m-0 text-[20px] font-medium text-content-primary">New meeting</h2>
-          </div>
+      <div className="mb-5 flex items-start justify-between gap-3">
+        <div className="min-w-0 pt-0.5">
+          <p className="m-0 text-[12px] text-content-tertiary">Notetaker</p>
+          <h2 className="m-0 mt-0.5 text-[22px] font-medium leading-tight text-content-primary">
+            New Meeting
+          </h2>
         </div>
-        <div className="flex items-center gap-1.5">
-          {onOpenSettings ? (
-            <button
-              type="button"
-              title="Settings"
-              aria-label="Open settings"
-              onClick={onOpenSettings}
-              className="ui-control flex h-7 w-7 items-center justify-center rounded-md text-content-tertiary hover:bg-bg-secondary hover:text-content-secondary"
-            >
-              <Settings size={16} strokeWidth={1.75} />
-            </button>
-          ) : null}
-          <span title={userName ?? 'Signed-in user'}>
-            <Avatar initials={initialsOf(userName)} tone="brand" />
-          </span>
-        </div>
+        <PanelControls onOpenSettings={onOpenSettings} userName={userName} />
       </div>
       <label
         htmlFor="meeting-title"
-        className="mb-1.5 block text-[14px] font-medium text-content-primary"
+        className="mb-2 block text-[13px] font-medium text-content-primary"
       >
         Meeting title
       </label>
@@ -672,15 +649,15 @@ function CaptureCard({
         disabled={recordingActive}
         onChange={(e) => setTitle(e.target.value)}
         placeholder="e.g. Tax compliance — Henderson & Co"
-        className="ui-control h-7 w-full rounded-control border border-edge-tertiary bg-bg-secondary px-2 text-[14px] text-content-primary placeholder:text-content-tertiary focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
+        className="ui-control h-9 w-full rounded-control border border-edge-tertiary bg-bg-secondary px-2.5 text-[14px] text-content-primary placeholder:text-content-tertiary focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
       />
-      <label
-        htmlFor="meeting-duration"
-        className="mb-1.5 mt-3 block text-[14px] font-medium text-content-primary"
-      >
-        Planned duration
-      </label>
-      <div className="flex items-center gap-2">
+      <div className="mt-4 flex items-center gap-2.5">
+        <label
+          htmlFor="meeting-duration"
+          className="shrink-0 text-[13px] font-medium text-content-primary"
+        >
+          Planned duration
+        </label>
         {/* type="text", not "number": the native spinner buttons clash with
             the flat design system and nobody clicks to 30 — people type.
             clampAdhocDurationMinutes sanitizes on blur and on start. */}
@@ -692,47 +669,36 @@ function CaptureCard({
           disabled={recordingActive}
           onChange={(e) => setDurationText(e.target.value)}
           onBlur={() => setDurationText(String(clampAdhocDurationMinutes(durationText)))}
-          className="ui-control h-7 w-20 rounded-control border border-edge-tertiary bg-bg-secondary px-2 text-[14px] text-content-primary focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
+          className="ui-control h-9 w-16 shrink-0 rounded-control border border-edge-tertiary bg-bg-secondary px-2 text-center text-[14px] text-content-primary focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
         />
-        <span className="text-[12px] text-content-tertiary">
+        <span className="min-w-0 truncate text-[12px] text-content-tertiary">
           minutes · a reminder offers Extend 5 minutes before the end
         </span>
       </div>
-      <button
-        type="button"
-        aria-expanded={attendeesOpen}
-        onClick={() => setAttendeesOpen((open) => !open)}
-        className="ui-control my-3 grid w-full grid-cols-[1fr_auto_auto] items-center gap-2.5 border-y border-edge-tertiary bg-transparent py-2.5 text-left text-[14px] text-content-primary max-[400px]:grid-cols-[1fr_auto]"
-      >
-        <span className="flex items-center gap-2">
-          <Users size={16} aria-hidden="true" />
-          Add attendees
-        </span>
-        <span className="mn-disclosure-detail text-[12px] text-content-tertiary">
-          {attendees.length > 0 ? `${attendees.length} selected · optional` : 'Optional'}
-        </span>
-        <ChevronDown
-          size={16}
-          aria-hidden="true"
-          className={`text-content-tertiary transition-transform duration-150 ${
-            attendeesOpen ? 'rotate-180' : ''
-          }`}
-        />
-      </button>
-      {attendeesOpen && (
-        <div className="ui-enter">
+      <div className="mt-4 flex items-start gap-2.5">
+        <div className="w-[88px] shrink-0 pt-1.5">
+          <span className="flex items-center gap-1.5 text-[13px] font-medium text-content-primary">
+            <Users size={15} aria-hidden="true" />
+            Attendees
+          </span>
+          <span className="mn-disclosure-detail mt-0.5 block text-[11px] text-content-tertiary">
+            {attendees.length > 0 ? `${attendees.length} selected` : 'Optional'}
+          </span>
+        </div>
+        <div className="min-w-0 flex-1">
           <AttendeePicker
             people={people}
             selected={attendees}
             onChange={setAttendees}
             disabled={recordingActive}
             directoryUnavailable={directoryUnavailable}
+            hideLabel
           />
         </div>
-      )}
-      <div className="grid grid-cols-2 gap-2">
+      </div>
+      <div className="mt-5 grid grid-cols-2 gap-3">
         <label
-          className={`ui-control flex min-h-7 items-center justify-center gap-1 rounded-control border border-edge-secondary bg-bg-secondary px-2 text-[14px] text-content-primary ${
+          className={`ui-control flex min-h-10 items-center justify-center gap-1.5 rounded-control border border-edge-secondary bg-bg-secondary px-2 text-[14px] text-content-primary ${
             canUpload ? 'cursor-pointer hover:bg-bg-tertiary' : 'cursor-not-allowed opacity-45'
           }`}
           title={
@@ -761,7 +727,7 @@ function CaptureCard({
           type="button"
           disabled={!canUpload}
           onClick={() => onStart(title.trim(), attendees, clampAdhocDurationMinutes(durationText))}
-          className="ui-control flex min-h-7 items-center justify-center gap-1 rounded-control border border-transparent bg-[var(--color-button-primary)] px-2 text-[14px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="ui-control flex min-h-10 items-center justify-center gap-1.5 rounded-control border border-transparent bg-[var(--color-button-primary)] px-2 text-[14px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Mic size={16} strokeWidth={1.75} />
           Start recording

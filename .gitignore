@@ -43,3 +43,5 @@ build/meeting-notetaker-backend/
 
 # pytest run caches (can be created by another sandbox user, so also unreadable).
 **/.pytest_cache/
+.shots/
+

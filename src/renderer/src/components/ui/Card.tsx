@@ -17,7 +17,7 @@ export function Card({
    */
   variant?: 'lift' | 'flat'
 }): JSX.Element {
-  const surface = variant === 'flat' ? 'bg-transparent p-4' : 'bg-bg-primary p-3'
+  const surface = variant === 'flat' ? 'bg-transparent p-5' : 'bg-bg-primary p-3'
   return <section className={`rounded-card ${surface} ${className}`}>{children}</section>
 }
 
