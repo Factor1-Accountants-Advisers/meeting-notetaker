@@ -3,6 +3,7 @@ import { acknowledgeCallEnd, queueCallEnd, replayCallEndOutbox } from './lib/pro
 import { findPromptedCallMeetingId, promptedCallRecoveryAction, resumeApprovedPromptedSharing, withPromptedCallEnded } from './lib/promptedCallRecovery'
 import { shouldHandleAutoStop } from './lib/promptedCallStopGuard'
 import { AppShell } from './components/shell/AppShell'
+import { AuthFrame } from './components/shell/AuthFrame'
 import { BootScreen } from './components/shell/BootScreen'
 import { EnrollmentModal } from './components/EnrollmentModal'
 import { HomeScreen, type InviteeResurfacedCard } from './screens/HomeScreen'
@@ -1941,22 +1942,19 @@ function App(): JSX.Element {
     const gateView: GateView = enrollmentLoading
       ? { kind: 'checking' }
       : gateFailure ?? (currentPerson ? { kind: 'not-enrolled' } : { kind: 'checking' })
-    return (
-      <div className="relative h-full bg-page">
-        <EnrolmentGateScreen
-          view={gateView}
-          onSignIn={() => void signInAgain()}
-          onRetry={() => setEnrollmentAttempt((n) => n + 1)}
-          onSignOut={signOut}
-          signingIn={signingIn}
-          signInError={signInError}
-          onSetUpVoiceprint={() => setEnrollmentAttempt((n) => n + 1)}
-        />
-        {currentPerson && !enrolmentSatisfied && (
-          <EnrollmentModal
-            person={currentPerson}
-            required
-            onClose={() => undefined}
+    // The wizard is the whole screen while it is required: rendering it inline in
+    // the frame means the window is exactly its height, with no gate card behind
+    // it and no reserved dead space. The gate card returns if it is ever shown
+    // without a wizard (e.g. the account cannot be loaded).
+    if (currentPerson && !enrolmentSatisfied) {
+      return (
+        <div className="h-full bg-page">
+          <AuthFrame>
+            <EnrollmentModal
+              person={currentPerson}
+              required
+              inline
+              onClose={() => undefined}
             onEnrolled={(updated) => {
               setCurrentPerson(updated)
               setGateFailure(null)
@@ -1972,13 +1970,28 @@ function App(): JSX.Element {
               // signs out before this refetch resolves) can't apply a stale
               // status to the next session.
               const epoch = enrolmentEpochRef.current
-              void fetchEnrolmentStatus().then((status) => {
-                if (enrolmentEpochRef.current !== epoch) return
-                setEnrolmentStatus(status)
-              })
-            }}
-          />
-        )}
+                void fetchEnrolmentStatus().then((status) => {
+                  if (enrolmentEpochRef.current !== epoch) return
+                  setEnrolmentStatus(status)
+                })
+              }}
+            />
+          </AuthFrame>
+        </div>
+      )
+    }
+
+    return (
+      <div className="relative h-full bg-page">
+        <EnrolmentGateScreen
+          view={gateView}
+          onSignIn={() => void signInAgain()}
+          onRetry={() => setEnrollmentAttempt((n) => n + 1)}
+          onSignOut={signOut}
+          signingIn={signingIn}
+          signInError={signInError}
+          onSetUpVoiceprint={() => setEnrollmentAttempt((n) => n + 1)}
+        />
       </div>
     )
   }

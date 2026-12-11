@@ -34,6 +34,13 @@ interface Props {
   /** Fired only after the backend confirms enrollment. */
   onEnrolled: (updated: StaffMember) => void
   required?: boolean
+  /**
+   * Render as a normal block instead of a fixed overlay. Used when the wizard is
+   * the whole screen (after sign-in) rather than something opened over the app:
+   * the frame then measures it and the window is exactly the right height, with
+   * no gate card peeking out behind and no reserved dead space.
+   */
+  inline?: boolean
 }
 
 interface AcceptedClip {
@@ -42,18 +49,25 @@ interface AcceptedClip {
   source: 'recorded' | 'uploaded'
 }
 
-export function EnrollmentModal({ person, onClose, onEnrolled, required = false }: Props): JSX.Element {
+export function EnrollmentModal({
+  person,
+  onClose,
+  onEnrolled,
+  required = false,
+  inline = false
+}: Props): JSX.Element {
   // The wizard is an overlay, so the frame underneath keeps the window sized to
   // the gate card and clips it. Ask for room while open, and tell the frame to
   // re-measure when it closes — otherwise the window stays at wizard height.
   useEffect(() => {
     // Ask the frame to reserve room: this overlay is taller than the gate card
     // underneath, and the frame is what sizes the window.
+    if (inline) return
     window.dispatchEvent(new CustomEvent('mn:overlay-open', { detail: { height: 480 } }))
     return () => {
       window.dispatchEvent(new Event('mn:overlay-close'))
     }
-  }, [])
+  }, [inline])
   const [step, setStep] = useState<WizardStep>('welcome')
   const [clips, setClips] = useState<Array<AcceptedClip | null>>([null, null, null])
   const [state, setState] = useState<RecState>('idle')
@@ -239,7 +253,13 @@ export function EnrollmentModal({ person, onClose, onEnrolled, required = false 
     (step.startsWith('sample-') && !currentClip)
 
   return (
-    <div className="ui-backdrop fixed inset-0 z-[80] flex items-center justify-center bg-[var(--color-background-modal)] p-5">
+    <div
+      className={
+        inline
+          ? "flex w-full items-center justify-center"
+          : "ui-backdrop fixed inset-0 z-[80] flex items-center justify-center bg-[var(--color-background-modal)] p-5"
+      }
+    >
       {/* Opaque surface: bg-primary is a 4% tint, so the gate screen behind was
           legible through the wizard. No aspect-square either — it forced a
           square card and clipped the content to the shorter side. */}
