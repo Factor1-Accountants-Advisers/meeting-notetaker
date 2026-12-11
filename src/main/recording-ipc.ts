@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { BrowserWindow, Notification, powerSaveBlocker } from 'electron'
 import { createRecordingStateMachine, type ActiveRecording, type RecordingStateMachine } from './recording-state'
 import { logger } from './logger'
+import type { ApiResponse } from '../preload/index'
 import {
   ENDING_SOON_TOAST_LIFETIME_MS,
   TOAST_LIFETIME_MS,
@@ -177,6 +179,7 @@ function notifyJoinWatch(hook: keyof JoinWatchHooks, idempotencyKey: string): vo
  *  re-arm (see handleRendererRecordingStopped). Cleared on every terminal
  *  path so a stale value can never confuse a later recording. */
 let pendingDiscardKey: string | null = null
+let captureAwaitingFinalization: ActiveRecording | null = null
 
 let mainWindow: BrowserWindow | null = null
 let recordingSM: RecordingStateMachine | null = null
@@ -185,12 +188,18 @@ let autoStopReminderTimer: ReturnType<typeof setTimeout> | null = null
 let reminderNotifiedForEndMs: number | null = null
 let autoStopEndMs: number | null = null
 let autoStartAckTimer: ReturnType<typeof setTimeout> | null = null
-let autoStartAckTimeoutMs = 15_000
+// The renderer may spend up to 30 s on the draft POST before it even opens
+// media, so the ACK budget has to cover that whole startup, not just delivery.
+let autoStartAckTimeoutMs = 60_000
 const DEFAULT_AUTO_STOP_RETRY_MS = 3_000
 let autoStopRetryMs = DEFAULT_AUTO_STOP_RETRY_MS
 let autoStopRetryTimer: ReturnType<typeof setTimeout> | null = null
 let pendingAutoStop: { key: string; payload: { eventId: string; idempotencyKey: string; deliver: boolean } } | null = null
-let pendingAutoStart: ActiveRecording | null = null
+// The meeting key is stable; an attempt ID is issued for one dispatch only.
+let pendingAutoStart: (ActiveRecording & { attemptId?: string; claimed?: boolean; draftCacheKey?: string }) | null = null
+const startupDrafts = new Map<string, { response: Promise<ApiResponse>; expiresAt: number }>()
+let manualStartAttempt: string | null = null
+const interruptedAutoStartKeys = new Set<string>()
 let rendererRecordingReady = false
 // Renderer-owned pause state mirrored for the active tray label (IN-120).
 let recordingPaused = false
@@ -316,6 +325,7 @@ export function sendAutoStartRequest(recording: ActiveRecording): boolean {
     })
     return false
   }
+  if (interruptedAutoStartKeys.has(recording.idempotencyKey)) return false
   if (!sm.canStartAutoRecording(recording.idempotencyKey)) {
     logger().info('[recording] auto-start skipped', {
       reason: 'state machine rejected',
@@ -332,9 +342,7 @@ export function sendAutoStartRequest(recording: ActiveRecording): boolean {
     })
     return true
   }
-  sendPendingAutoStart('sending auto-start to renderer')
-  scheduleAutoStartAckTimeout()
-  return true
+  return sendPendingAutoStart()
 }
 
 /**
@@ -387,23 +395,106 @@ export function handleRendererRecordingReady(): void {
       mainWindow && !mainWindow.isDestroyed()) {
     dispatchPendingAutoStop()
   }
-  if (!pendingAutoStart) return
-  sendPendingAutoStart('sending pending auto-start to ready renderer')
-  scheduleAutoStartAckTimeout()
+  sendPendingAutoStart()
 }
 
 export function handleRendererRecordingNotReady(): void {
   rendererRecordingReady = false
+  manualStartAttempt = null
+  if (pendingAutoStart?.attemptId) abandonDispatchedAutoStart()
+}
+
+/** Only a destroyed or replaced document can abandon its capture or finalization.
+ * A readiness change (such as sign-out) does not establish document loss. */
+export function handleRecordingRendererLost(): boolean {
+  const interruptedStart = Boolean(pendingAutoStart?.attemptId || manualStartAttempt)
+  handleRendererRecordingNotReady()
+  const sm = getRecordingStateMachine()
+  const interruptedCapture = sm.getActiveRecording() !== null
+  if (!interruptedCapture && !captureAwaitingFinalization) {
+    if (interruptedStart) logger().warn('[recording] renderer lost during startup; attempt abandoned')
+    return interruptedStart
+  }
+  if (interruptedCapture) {
+    sm.stopRecording()
+    releaseCaptureControls()
+  }
+  captureAwaitingFinalization = null
+  pendingDiscardKey = null
+  // No discard ACK: keep the completed key and leave any saved files/spill alone.
+  sm.completeProcessing()
+  logger().warn(interruptedCapture
+    ? '[recording] renderer lost during capture; retaining any local audio'
+    : '[recording] renderer lost during finalization; retaining any local audio')
+  return true
 }
 
 export function isRendererRecordingReady(): boolean {
   return rendererRecordingReady
 }
 
+/** Recheck the dispatch before creating a draft, opening media and acknowledging capture. */
+export function validatePendingAutoStart(attemptId: string, allowed: (recording: ActiveRecording) => boolean): boolean {
+  const pending = pendingAutoStart
+  if (!pending || pending.attemptId !== attemptId) return false
+  if (rendererRecordingReady && allowed(pending)) {
+    pending.claimed = true
+    return true
+  }
+  clearPendingAutoStart()
+  logger().info('[recording] pending start no longer authorized')
+  return false
+}
+
+/** Only a current, validated auto-start can create or resume its own draft. */
+export function requestAutoStartDraft(
+  attemptId: unknown, owner: string, create: () => Promise<ApiResponse>
+): Promise<ApiResponse> | null {
+  const pending = pendingAutoStart
+  if (typeof attemptId !== 'string' || !rendererRecordingReady ||
+      pending?.attemptId !== attemptId || !pending.claimed) return null
+  const now = Date.now()
+  for (const [key, entry] of startupDrafts) {
+    if (entry.expiresAt <= now) startupDrafts.delete(key)
+  }
+  const key = JSON.stringify([owner, pending.idempotencyKey])
+  if (pending.draftCacheKey && pending.draftCacheKey !== key) return null
+  pending.draftCacheKey = key
+  const cached = startupDrafts.get(key)
+  if (cached) return cached.response
+  // Also retain an ambiguous failure response: POST may have committed even
+  // when its reply was lost. Capture can still proceed with local recovery.
+  const response = create()
+  const expiresAt = Math.max(now, Date.parse(pending.endTimeUtc) || 0) + 60 * 60_000
+  startupDrafts.set(key, { response, expiresAt })
+  return response
+}
+
+function clearPendingAutoStart(): void {
+  const pending = pendingAutoStart
+  pendingAutoStart = null
+  clearAutoStartAckTimer()
+  // A refused or timed-out attempt may have already created its draft, and the
+  // renderer deletes that draft. Drop the cached response too, or the retry
+  // captures against a meeting id that no longer exists.
+  if (pending?.claimed && pending.draftCacheKey) startupDrafts.delete(pending.draftCacheKey)
+  if (pending) notifyJoinWatch('onRecordingStartFailed', pending.idempotencyKey)
+}
+
+function abandonDispatchedAutoStart(): void {
+  // After validation the renderer may already have posted a draft. Do not
+  // repeat the logical key on uncertainty; unrelated starts remain free.
+  if (pendingAutoStart?.claimed) interruptedAutoStartKeys.add(pendingAutoStart.idempotencyKey)
+  clearPendingAutoStart()
+}
+
 export function handleRendererRecordingStarted(): void {
   const sm = getRecordingStateMachine()
   if (pendingAutoStart) {
-    const recording = pendingAutoStart
+    const { attemptId: _attemptId, claimed: _claimed, draftCacheKey, ...recording } = pendingAutoStart
+    // Successful capture owns the draft. A later J4 discard still follows
+    // the ordinary delete-and-rearm contract rather than reusing that draft.
+    if (draftCacheKey) startupDrafts.delete(draftCacheKey)
     pendingAutoStart = null
     clearAutoStartAckTimer()
     recordingPaused = false
@@ -426,17 +517,33 @@ export function handleRendererRecordingStarted(): void {
   })
 }
 
-export function registerManualRecording(recording: ActiveRecording & { title?: string }): void {
-  clearAutoStartAckTimer()
-  pendingAutoStart = null
-  recordingPaused = false
+export function canStartManualRecording(): boolean {
+  return !pendingAutoStart && getRecordingStateMachine().getState() === 'idle'
+}
+
+export function issueManualStartAttempt(): string | null {
+  if (!rendererRecordingReady || !canStartManualRecording()) return null
+  manualStartAttempt = randomUUID()
+  return manualStartAttempt
+}
+
+export function validateManualStartAttempt(attemptId: string): boolean {
+  return rendererRecordingReady && typeof attemptId === 'string' && manualStartAttempt === attemptId && canStartManualRecording()
+}
+
+export function releaseManualStartAttempt(attemptId: string): void {
+  if (manualStartAttempt === attemptId) manualStartAttempt = null
+}
+
+export function registerManualRecording(recording: ActiveRecording & { title?: string }): boolean {
   const sm = getRecordingStateMachine()
-  if (sm.getState() !== 'idle') {
+  if (!canStartManualRecording()) {
     logger().warn('[recording] manual recording ignored: another recording is active', {
       idempotencyKey: recording.idempotencyKey
     })
-    return
+    return false
   }
+  recordingPaused = false
   sm.startManualRecording({
     ...recording,
     source: 'manual',
@@ -461,6 +568,26 @@ export function registerManualRecording(recording: ActiveRecording & { title?: s
   // suppression of polling/prompting while a manual recording runs is the
   // engine's `isRecordingActive()` check.
   notifyJoinWatch('onRecordingStarted', recording.idempotencyKey)
+  return true
+}
+
+/** Capture is off; keep the processing gate and final discard decision until finalization. */
+export function handleRendererCaptureEnded(recordingKey: string): boolean {
+  const sm = getRecordingStateMachine()
+  const active = sm.getActiveRecording()
+  if (!active || active.idempotencyKey !== recordingKey) return false
+  captureAwaitingFinalization = sm.stopRecording()
+  releaseCaptureControls()
+  logger().info('[recording] capture ended; finalizing locally')
+  return true
+}
+
+function releaseCaptureControls(): void {
+  closePausedToastAndDisarm()
+  clearAutoStopRetry()
+  recordingPaused = false
+  resetAutoStopState()
+  unblockSleep()
 }
 
 /**
@@ -472,16 +599,13 @@ export function registerManualRecording(recording: ActiveRecording & { title?: s
  * which case the renderer coalesces the discard request and delivers; had
  * main re-armed on its own decision the meeting could record twice.
  */
-export function handleRendererRecordingStopped(opts?: { discarded?: boolean }): void {
-  closePausedToastAndDisarm()
-  clearAutoStopRetry()
-
-  recordingPaused = false
-  resetAutoStopState()
-  unblockSleep()
-
+export function handleRendererRecordingStopped(opts?: { discarded?: boolean; recordingKey?: string }): boolean {
   const sm = getRecordingStateMachine()
-  const finished = sm.stopRecording()
+  const recording = captureAwaitingFinalization ?? sm.getActiveRecording()
+  if (!recording || (opts?.recordingKey !== undefined && opts.recordingKey !== recording.idempotencyKey)) return false
+  if (!captureAwaitingFinalization) handleRendererCaptureEnded(recording.idempotencyKey)
+  const finished = captureAwaitingFinalization
+  captureAwaitingFinalization = null
   if (finished) {
     logger().info('[recording] recording finished', {
       eventId: finished.eventId,
@@ -495,7 +619,7 @@ export function handleRendererRecordingStopped(opts?: { discarded?: boolean }): 
   const expectedDiscard = finished !== null && pendingDiscardKey === finished.idempotencyKey
   const rendererDiscarded = opts?.discarded === true
   pendingDiscardKey = null
-  if (!finished) return
+  if (!finished) return false
 
   if (expectedDiscard !== rendererDiscarded) {
     // The renderer knows what it did; follow it, but say so — a mismatch is
@@ -515,6 +639,7 @@ export function handleRendererRecordingStopped(opts?: { discarded?: boolean }): 
     })
     notifyJoinWatch('onRecordingDiscarded', finished.idempotencyKey)
   }
+  return true
 }
 
 export function handleRendererStopFailed(message: string): void {
@@ -536,6 +661,7 @@ export function handleRendererRecordingError(message: string): void {
   const unackedStartKey = pendingAutoStart?.idempotencyKey ?? null
   pendingAutoStart = null
   pendingDiscardKey = null
+  captureAwaitingFinalization = null
 
   const sm = getRecordingStateMachine()
   sm.stopRecording()
@@ -545,45 +671,39 @@ export function handleRendererRecordingError(message: string): void {
   if (unackedStartKey) notifyJoinWatch('onRecordingStartFailed', unackedStartKey)
 }
 
-function sendPendingAutoStart(logMessage: string): void {
-  if (!pendingAutoStart) return
+function sendPendingAutoStart(): boolean {
+  const pending = pendingAutoStart
+  if (!pending || pending.attemptId) return false
   if (!mainWindow || mainWindow.isDestroyed()) {
     logger().warn('[recording] cannot send pending auto-start: no main window')
-    return
+    clearPendingAutoStart()
+    return false
   }
-
-  logger().info(`[recording] ${logMessage}`, {
-    eventId: pendingAutoStart.eventId,
-    idempotencyKey: pendingAutoStart.idempotencyKey,
-    startTimeUtc: pendingAutoStart.startTimeUtc,
-    endTimeUtc: pendingAutoStart.endTimeUtc
-  })
-
-  mainWindow.webContents.send('recording:auto-start-request', {
-    eventId: pendingAutoStart.eventId,
-    idempotencyKey: pendingAutoStart.idempotencyKey,
-    startTimeUtc: pendingAutoStart.startTimeUtc,
-    endTimeUtc: pendingAutoStart.endTimeUtc,
-    source: pendingAutoStart.source,
-    metadata: pendingAutoStart.metadata
-  })
-}
-
-function scheduleAutoStartAckTimeout(): void {
-  clearAutoStartAckTimer()
-  if (!pendingAutoStart) return
-  const pending = pendingAutoStart
-  autoStartAckTimer = setTimeout(() => {
-    if (pendingAutoStart?.idempotencyKey !== pending.idempotencyKey) return
-    logger().warn('[recording] auto-start ack timeout; returning to idle', {
+  const attemptId = randomUUID()
+  pending.attemptId = attemptId
+  try {
+    mainWindow.webContents.send('recording:auto-start-request', {
       eventId: pending.eventId,
       idempotencyKey: pending.idempotencyKey,
-      timeoutMs: autoStartAckTimeoutMs
+      startTimeUtc: pending.startTimeUtc,
+      endTimeUtc: pending.endTimeUtc,
+      source: pending.source,
+      metadata: pending.metadata,
+      attemptId
     })
-    pendingAutoStart = null
-    autoStartAckTimer = null
-    notifyJoinWatch('onRecordingStartFailed', pending.idempotencyKey)
+  } catch {
+    logger().warn('[recording] could not dispatch recording start')
+    clearPendingAutoStart()
+    return false
+  }
+  autoStartAckTimer = setTimeout(() => {
+    if (pendingAutoStart?.attemptId !== attemptId) return
+    logger().warn('[recording] auto-start ack timeout; returning to idle', { timeoutMs: autoStartAckTimeoutMs })
+    // Do not suppress the meeting: startup may simply have outrun the budget.
+    // A retry reuses the cached draft for this session, so it cannot duplicate.
+    clearPendingAutoStart()
   }, autoStartAckTimeoutMs)
+  return true
 }
 
 function clearAutoStartAckTimer(): void {
@@ -876,9 +996,13 @@ export function cleanupRecordingIpc(): void {
   clearAutoStartAckTimer()
   pendingAutoStart = null
   pendingDiscardKey = null
+  captureAwaitingFinalization = null
   rendererRecordingReady = false
+  manualStartAttempt = null
+  interruptedAutoStartKeys.clear()
+  startupDrafts.clear()
   mainWindow = null
   recordingSM = null
-  autoStartAckTimeoutMs = 15_000
+  autoStartAckTimeoutMs = 60_000
   autoStopRetryMs = DEFAULT_AUTO_STOP_RETRY_MS
 }

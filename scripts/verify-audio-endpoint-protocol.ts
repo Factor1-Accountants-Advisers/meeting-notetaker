@@ -151,4 +151,24 @@ assert.equal(
   'new protocol shape must be strict'
 )
 
+const enriched = {
+  ...JSON.parse(teamsLine), active: true, preJoin: false, windowTitles: ['Example | Microsoft Teams'],
+  continuity: { windows: [{ id: 'a'.repeat(16), title: 'Example | Microsoft Teams' }], audioIds: ['b'.repeat(16)] }
+}
+assert.deepEqual(parseTeamsCallLine(JSON.stringify(enriched)), enriched)
+assert.equal(parseTeamsCallLine(JSON.stringify({ ...enriched, continuity: { ...enriched.continuity, audioIds: ['invalid'] } })), null)
+assert.equal(parseTeamsCallLine(JSON.stringify({ ...enriched, windowTitles: [] })), null, 'metadata must align with the window sample')
+assert.equal(parseTeamsCallLine(JSON.stringify({ ...enriched, continuity: { windows: [...enriched.continuity.windows, ...enriched.continuity.windows], audioIds: [] } })), null)
+// A held call reports no active session token but still owns one.
+const idle = {
+  ...enriched, active: false, continuity: { windows: enriched.continuity.windows, audioIds: [], audioIdle: true }
+}
+assert.deepEqual(parseTeamsCallLine(JSON.stringify(idle)), idle)
+assert.equal(parseTeamsCallLine(JSON.stringify({ ...idle, continuity: { ...idle.continuity, audioIdle: 'yes' } })), null)
+assert.equal(
+  parseTeamsCallLine(JSON.stringify({ ...enriched, continuity: { ...enriched.continuity, audioIdle: true } })),
+  null,
+  'an active session cannot also be idle'
+)
+
 console.log('Audio endpoint protocol verification passed')

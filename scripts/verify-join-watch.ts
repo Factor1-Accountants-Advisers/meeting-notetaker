@@ -967,7 +967,7 @@ void (async () => {
     // J1/J6: in join mode the calendar path never starts a recording — the
     // guard sits inside handleAutoRecordEligible's per-decision loop.
     const eligibleAt = indexSource.indexOf('function handleAutoRecordEligible(')
-    const eligibleEnd = indexSource.indexOf('createWindow(', eligibleAt)
+    const eligibleEnd = indexSource.indexOf('createDesktopWindow(', eligibleAt)
     assert.ok(eligibleAt >= 0 && eligibleEnd > eligibleAt, 'handleAutoRecordEligible must precede window creation')
     const eligibleBody = indexSource.slice(eligibleAt, eligibleEnd)
     const guardAt = eligibleBody.indexOf("if (autoStartTrigger === 'join')")

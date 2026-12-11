@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import type { TeamsCallObservation } from '../shared/audio-endpoints'
+export type { TeamsCallObservation } from '../shared/audio-endpoints'
 
 /**
  * Pure state machine for the FD-97 unscheduled Teams-call prompt.
@@ -8,15 +10,6 @@ import { randomUUID } from 'node:crypto'
  * observation, and an explicit user action. `active: null` and observer
  * failures are unknown; neither is allowed to stop a recording.
  */
-
-export interface TeamsCallObservation {
-  schemaVersion: 1
-  kind: 'teams-call'
-  generation: number
-  active: boolean | null
-  preJoin: boolean
-  windowTitles: string[]
-}
 
 export interface TeamsCallCalendarDecision {
   eventId?: string
@@ -47,7 +40,21 @@ export function isPromptedTeamsCallRecording(
   return !!marker && typeof marker === 'object' && 'nonce' in marker && marker.nonce === call.nonce
 }
 
+type UncertaintyReason = 'observer_unavailable' | 'heartbeat_stale' | 'scan_unknown' | 'pre_join' |
+  'pre_connection' | 'no_call_window' | 'ambiguous_call_windows' | 'call_title_changed' |
+  'window_identity_lost' | 'audio_identity_lost' | 'continuation_expired'
+type RecoveryBlocker = 'audio_inactive' | 'no_call_window' | 'ambiguous_call_windows' | 'call_title_changed' |
+  'window_identity_lost' | 'audio_identity_lost'
+export type TeamsCallDiagnostic =
+  | { event: 'uncertainty'; reason: UncertaintyReason }
+  | { event: 'continue'; reason: 'explicit_continue' | 'manual_resume' }
+  | { event: 'recovery_blocked'; reason: RecoveryBlocker }
+  | { event: 'recovered' | 'confirmed_hangup' }
+  | { event: 'same_call_verified'; reason: 'title_changed' | 'audio_device_changed' }
+  | { event: 'fallback_stop'; reason: 'pause_ack_timeout' | 'answer_timeout' | 'user_stop' | 'silence_timeout' }
+
 export interface TeamsCallCoreActions {
+  diagnostic?(event: TeamsCallDiagnostic): void
   showPrompt(call: PromptedTeamsCall): void
   closePrompt(): void
   /** Return false when the existing recording/capture gate refused the start. */
@@ -95,6 +102,7 @@ export interface TeamsCallCore {
   onRecordingStopped(): void
   respondToUncertainty(decisionNonce: string, answer: 'stop' | 'continue'): boolean
   accept(nonce: string): boolean
+  allowsPendingStart(nonce: string): boolean
   invalidate(): void
   dispose(): void
   getCurrentCall(): PromptedTeamsCall | null
@@ -113,9 +121,14 @@ export function readTeamsCallPromptEnabled(
 }
 
 interface TrackedCall extends PromptedTeamsCall {
+  identity: { windowId: string; audioId: string } | null
+  observedTitle: string
   accepted: boolean
   promptAttempted: boolean
   controlDetached: boolean
+  /** True once this call lost its audio session at any point. A title that
+   *  looks like a new connection is then treated as one. */
+  sawSilence?: boolean
 }
 
 const DEFAULT_PROMPT_DELAY_MS = 5_000
@@ -124,6 +137,9 @@ const DEFAULT_FALSE_DEBOUNCE_MS = 1_000
 const DEFAULT_UNCERTAINTY_TIMEOUT_MS = 60_000
 const DEFAULT_PAUSE_ACK_TIMEOUT_MS = 5_000
 const DEFAULT_CALENDAR_STALE_MS = 10 * 60_000
+/** A window closing this soon after audio loss dates the end of the call;
+ *  later than this it only proves the window went away. */
+const END_EVIDENCE_MAX_MS = 10_000
 const SCHEDULED_WAIT_LEAD_MS = 10 * 60_000
 const SCHEDULED_TAIL_MS = 5 * 60_000
 
@@ -195,6 +211,7 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
   let promptTimer: unknown = null
   let promptExpiryTimer: unknown = null
   let falseTimer: unknown = null
+  let silenceSinceMs: number | null = null
   const createNonce = options.createNonce ?? (() => 'teams-call-' + randomUUID())
   let observationTimer: unknown = null
   let uncertaintyTimer: unknown = null
@@ -246,13 +263,18 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
   }
   // Never infer a Teams call-end timestamp from uncertainty. This stops and
   // saves the original capture, but does not claim Graph participant evidence.
-  const stopUncertain = (): void => {
+  const diagnostic = (event: TeamsCallDiagnostic): void => {
+    safeAction(() => options.actions.diagnostic?.(event))
+  }
+  const recoveryBlockers = new Set<RecoveryBlocker>()
+  const stopUncertain = (reason: Extract<TeamsCallDiagnostic, { event: 'fallback_stop' }>['reason']): void => {
     const call = uncertain?.call ?? current
     closeUncertainty()
     clearContinuationTimer()
     clearFalseTimer()
     current = null
     if (call && call.accepted && options.isCurrentRecording(call)) {
+      diagnostic({ event: 'fallback_stop', reason })
       safeAction(() => options.actions.stop(call))
     }
   }
@@ -263,12 +285,13 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
     episode.paused = true
     safeAction(() => options.actions.showUncertainty(episode.call, episode.decisionNonce))
     uncertaintyTimer = timers.setTimeout(() => {
-      if (uncertain === episode) stopUncertain()
+      if (uncertain === episode) stopUncertain('answer_timeout')
     }, options.uncertaintyTimeoutMs ?? DEFAULT_UNCERTAINTY_TIMEOUT_MS)
   }
-  const beginUncertainty = (): void => {
+  const beginUncertainty = (reason: UncertaintyReason): void => {
     const call = current
     if (!call?.accepted || uncertain || continuationTimer !== null) return
+    // Uncertainty owns the interval now; its own bounded timers apply.
     call.controlDetached = true
     recoverySinceMs = null
     clearFalseTimer()
@@ -276,6 +299,7 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
     if (!options.isCurrentRecording(call)) return
     const episode = { call, decisionNonce: createNonce(), paused: false }
     uncertain = episode
+    diagnostic({ event: 'uncertainty', reason })
     if (options.isRecordingPaused()) {
       confirmPaused()
     } else {
@@ -283,7 +307,7 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
       // If the pause IPC was lost, finalise rather than capture for hours.
       // The normal one-minute answer window starts only after pause ACK.
       uncertaintyTimer = timers.setTimeout(() => {
-        if (uncertain === episode && !episode.paused) stopUncertain()
+        if (uncertain === episode && !episode.paused) stopUncertain('pause_ack_timeout')
       }, options.pauseAckTimeoutMs ?? DEFAULT_PAUSE_ACK_TIMEOUT_MS)
     }
   }
@@ -292,12 +316,14 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
     if (!call || !options.isCurrentRecording(call)) return
     closeUncertainty()
     recoverySinceMs = null
+    recoveryBlockers.clear()
+    diagnostic({ event: 'continue', reason: requestResume ? 'explicit_continue' : 'manual_resume' })
     if (requestResume) safeAction(() => options.actions.resume(call))
     // Explicit Continue is a bounded extension, not indefinite consent to
     // capture without a trustworthy call identity. Ask again after a minute.
     continuationTimer = timers.setTimeout(() => {
       continuationTimer = null
-      if (current === call && options.isCurrentRecording(call)) beginUncertainty()
+      if (current === call && options.isCurrentRecording(call)) beginUncertainty('continuation_expired')
     }, options.uncertaintyTimeoutMs ?? DEFAULT_UNCERTAINTY_TIMEOUT_MS)
   }
 
@@ -322,12 +348,22 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
   const finishCall = (): void => {
     const finished = current
     if (!finished) return
+    const lostForMs = silenceSinceMs === null ? null : options.now() - silenceSinceMs
+    silenceSinceMs = null
     clearFalseTimer()
     clearContinuationTimer()
     closeUncertainty()
     closePrompt()
     current = null
     if (!finished.accepted || finished.controlDetached) return
+    if (lostForMs !== null && lostForMs > END_EVIDENCE_MAX_MS) {
+      // Audio stopped long ago; the close no longer dates the end. Stop and
+      // save without asserting a hang-up time for participant lookup.
+      diagnostic({ event: 'fallback_stop', reason: 'silence_timeout' })
+      safeAction(() => options.actions.stop(finished))
+      return
+    }
+    diagnostic({ event: 'confirmed_hangup' })
     const endedAtUtc = new Date(options.now()).toISOString()
     safeAction(() => options.actions.observedEnd(finished, endedAtUtc))
     safeAction(() => options.actions.stop(finished))
@@ -385,13 +421,14 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
     observationTimer = null
   }
 
-  const observerUnavailable = (): void => {
+  const observerUnavailable = (reason: 'observer_unavailable' | 'heartbeat_stale' = 'observer_unavailable'): void => {
+    silenceSinceMs = null
     clearObservationTimer()
     clearFalseTimer()
     recoverySinceMs = null
     closePrompt()
     observerHealthy = false
-    if (current?.accepted) beginUncertainty()
+    if (current?.accepted) beginUncertainty(reason)
     lastActive = null
     lastPreJoin = false
     // A replacement observer cannot prove session continuity. Preserve the
@@ -406,20 +443,69 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
     if (options.observationStaleMs !== undefined) {
       observationTimer = timers.setTimeout(() => {
         observationTimer = null
-        observerUnavailable()
+        observerUnavailable('heartbeat_stale')
       }, options.observationStaleMs)
     }
     observerHealthy = true
     lastActive = observation.active
     lastPreJoin = observation.preJoin
+    // Remember any loss for the rest of this call, so returning audio cannot
+    // silently inherit consent for what may be a replacement connection.
+    if (observation.active !== true && current) current.sawSilence = true
 
-    const preConnection = observation.windowTitles.some(isPreConnectionTeamsWindow)
-    const callWindowRemains = classifyTeamsCallWindow(observation.windowTitles) !== null
+    const evidence = observation.continuity
+    // The consented call's identity is the native window ID, not its title. A
+    // retitle can land on a word the shell classifier rejects (a meeting about
+    // "Calendar Review", say), so an already-identified window stays a
+    // candidate even when its new title looks like a Teams shell surface.
+    const identityWindow = evidence && current?.identity
+      ? evidence.windows.find(({ id }) => id === current?.identity?.windowId)
+      : undefined
+    const soleAudio = evidence?.audioIds.length === 1 ? evidence.audioIds[0] : undefined
+    // A connection-style title always wins: it may be a replacement call
+    // ringing in the same window, so nothing below may adopt its session.
+    const connectionTitle = observation.windowTitles.some(isPreConnectionTeamsWindow)
+    // A headset change replaces the capture session while audio stays up. A
+    // hang-up always shows an inactive gap first, so a change with no observed
+    // silence is a device swap, not a replacement call. Only a connected,
+    // consented call in good standing may adopt it.
+    if (current?.identity && identityWindow && observation.active === true &&
+        current.accepted && !current.controlDetached && !uncertain &&
+        !current.sawSilence && !connectionTitle &&
+        soleAudio !== undefined && soleAudio !== current.identity.audioId) {
+      current.identity.audioId = soleAudio
+      diagnostic({ event: 'same_call_verified', reason: 'audio_device_changed' })
+    }
+    // Pre-connection words describe a connection still being established. Once
+    // the original window and capture session are both identified, the call is
+    // already connected, so a retitle containing such a word (or an unrelated
+    // ringing window) must not pause it. A changed session is still caught by
+    // the audio-identity guard below.
+    // Skip the words only while that identity is demonstrably connected: with
+    // audio gone, a "Calling ..." title may be a replacement call in the same
+    // window, so that case still fails closed.
+    const identityConnected = Boolean(identityWindow) && observation.active === true &&
+      !current?.sawSilence && soleAudio === current?.identity?.audioId
+    const preConnection = !identityConnected && connectionTitle
+    const callWindowRemains = Boolean(identityWindow) ||
+      classifyTeamsCallWindow(observation.windowTitles) !== null
+    const windows = evidence?.windows.filter(({ title, id }) =>
+      classifyTeamsCallWindow([title]) !== null || id === current?.identity?.windowId)
+    const soleWindow = windows?.length === 1 ? windows[0] : undefined
+    // An identified call is judged by its own window token, not by how many
+    // call-like surfaces Team is showing: sharing the screen can add one, and
+    // pausing there is the very fault this change set exists to remove.
+    const identityBlocker: RecoveryBlocker | null = current?.identity
+      ? (!identityWindow ? 'window_identity_lost' :
+          soleAudio !== current.identity.audioId ? 'audio_identity_lost' : null)
+      : null
     // Failed scans, pre-join and pre-connection evidence are true
     // uncertainties: once seen, nothing later may end the consented interval.
     if (observation.active === null || observation.preJoin || preConnection) {
       recoverySinceMs = null
-      if (current?.accepted) beginUncertainty()
+      silenceSinceMs = null
+      if (current?.accepted) beginUncertainty(observation.active === null ? 'scan_unknown' :
+        observation.preJoin ? 'pre_join' : 'pre_connection')
       lastActive = null
       clearFalseTimer()
       closePrompt()
@@ -433,10 +519,19 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
       const candidates = new Set(observation.windowTitles
         .map((candidate) => classifyTeamsCallWindow([candidate])?.trim().toLocaleLowerCase())
         .filter((candidate): candidate is string => Boolean(candidate)))
-      const sameCall = observation.active === true && candidates.size === 1 &&
-        candidates.has(current.title.trim().toLocaleLowerCase())
+      const blocker: RecoveryBlocker | null = !observation.active ? 'audio_inactive' :
+        current.identity ? identityBlocker : candidates.size === 0 ? 'no_call_window' : candidates.size > 1 ? 'ambiguous_call_windows' :
+        !candidates.has(current.title.trim().toLocaleLowerCase()) ? 'call_title_changed' : null
       if (continuationTimer === null || uncertain || options.isRecordingPaused() ||
-          !options.isReady() || !options.isCurrentRecording(current) || !sameCall) {
+          !options.isReady() || !options.isCurrentRecording(current)) {
+        recoverySinceMs = null
+        return
+      }
+      if (blocker) {
+        if (!recoveryBlockers.has(blocker)) {
+          recoveryBlockers.add(blocker)
+          diagnostic({ event: 'recovery_blocked', reason: blocker })
+        }
         recoverySinceMs = null
         return
       }
@@ -444,6 +539,7 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
       if (recoverySinceMs === null) recoverySinceMs = now
       if (now - recoverySinceMs < 2_000) return
       current.controlDetached = false
+      diagnostic({ event: 'recovered' })
       clearContinuationTimer()
     }
     // Audio inactivity while a call window remains is not hang-up yet — during
@@ -454,8 +550,17 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
     // the false-observation path below ends the call; if audio returns, the
     // call simply continues. Never detach on this transient alone.
     if (observation.active === false && callWindowRemains) {
+      if (current?.accepted && current.identity && !identityWindow) {
+        beginUncertainty('window_identity_lost')
+      }
       clearFalseTimer()
       closePrompt()
+      // Hold until the window actually clears. Live testing on 11 Dec 2026
+      // showed Teams drops to the same idle audio state for a held call as
+      // for one that ended, so a silence timer cannot tell them apart and
+      // stopped live calls that were merely on hold. The window close stays
+      // the hang-up signal.
+      if (silenceSinceMs === null) silenceSinceMs = options.now()
       return
     }
     if (observation.active === false) {
@@ -463,13 +568,24 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
       return
     }
     clearFalseTimer()
+    silenceSinceMs = null
 
+    if (evidence && !soleAudio && !current?.accepted) {
+      clearPromptTimer()
+      closePrompt()
+      return
+    }
     const titles = new Set(observation.windowTitles
       .map((candidate) => classifyTeamsCallWindow([candidate]))
       .filter((candidate): candidate is string => Boolean(candidate)))
-    const title = titles.size === 1 ? [...titles][0] : null
+    // While identified, only that window's title describes this call.
+    const title = evidence
+      ? (current?.identity ? identityWindow?.title ?? null : soleWindow?.title ?? null)
+      : titles.size === 1 ? [...titles][0] : null
     if (!title) {
-      if (current?.accepted) beginUncertainty()
+      if (current?.accepted) beginUncertainty(identityBlocker ??
+        (windows && windows.length > 1 ? 'ambiguous_call_windows' :
+          titles.size === 0 ? 'no_call_window' : 'ambiguous_call_windows'))
       if (current && !current.accepted) {
         clearPromptTimer()
         closePrompt()
@@ -477,8 +593,21 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
       return
     }
     if (current) {
-      if (title.trim().toLocaleLowerCase() !== current.title.trim().toLocaleLowerCase()) {
-        if (current.accepted) beginUncertainty()
+      if (identityBlocker) {
+        if (current.accepted && (identityBlocker === 'window_identity_lost' || identityBlocker === 'audio_identity_lost')) {
+          beginUncertainty(identityBlocker)
+        } else if (!current.accepted) current.controlDetached = true
+        closePrompt()
+        return
+      }
+      const changed = title.trim().toLocaleLowerCase() !== current.observedTitle.trim().toLocaleLowerCase()
+      if (changed && current.accepted && current.identity) {
+        // Only identical, unique native evidence permits a title mutation. Keep
+        // the consented call's nonce and original metadata/title unchanged.
+        current.observedTitle = title
+        diagnostic({ event: 'same_call_verified', reason: 'title_changed' })
+      } else if (changed) {
+        if (current.accepted) beginUncertainty('call_title_changed')
         else current.controlDetached = true
         closePrompt()
       }
@@ -492,6 +621,9 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
     const call: TrackedCall = {
       nonce: createNonce(),
       title,
+      observedTitle: title,
+      identity: soleWindow && soleAudio ? { windowId: soleWindow.id, audioId: soleAudio } : null,
+      sawSilence: false,
       observedStartUtc: new Date(options.now()).toISOString(),
       accepted: false,
       promptAttempted: false,
@@ -539,7 +671,7 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
       const episode = uncertain
       if (!episode?.paused || episode.decisionNonce !== decisionNonce ||
           !options.isCurrentRecording(episode.call)) return false
-      if (answer === 'stop') stopUncertain()
+      if (answer === 'stop') stopUncertain('user_stop')
       else continueUncertain(true)
       return true
     },
@@ -570,6 +702,11 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
       return true
     },
 
+    allowsPendingStart(nonce): boolean {
+      return current?.nonce === nonce && current.accepted && !current.controlDetached &&
+        observerHealthy && lastActive === true && !lastPreJoin && options.isReady() && calendarAllowsPrompt()
+    },
+
     invalidate(): void {
       observerUnavailable()
       // A sign-out/reload must not erase the timeout for a still-running
@@ -580,7 +717,7 @@ export function createTeamsCallCore(options: TeamsCallCoreOptions): TeamsCallCor
       calendarAtMs = null
     },
     dispose(): void {
-      clearObservationTimer()
+        clearObservationTimer()
       clearFalseTimer()
       clearContinuationTimer()
       closeUncertainty()

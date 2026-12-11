@@ -16,6 +16,7 @@ function harness(options: { enabled?: boolean; calendarStaleMs?: number; observa
   const timers: Timer[] = []
   const prompts: string[] = []
   const starts: Array<{ nonce: string; startedAtUtc: string; title: string }> = []
+  const diagnostics: unknown[] = []
   const ends: Array<{ nonce: string; endedAtUtc: string }> = []
   let stops = 0
   let recordingActive = false
@@ -54,6 +55,7 @@ function harness(options: { enabled?: boolean; calendarStaleMs?: number; observa
     calendarStaleMs: options.calendarStaleMs ?? 60_000,
     observationStaleMs: options.observationStaleMs,
     actions: {
+      diagnostic: (event: unknown) => diagnostics.push(event),
       showPrompt: (call) => prompts.push(call.nonce),
       closePrompt: () => undefined,
       start: (call) => {
@@ -77,6 +79,7 @@ function harness(options: { enabled?: boolean; calendarStaleMs?: number; observa
     pauses,
     resumes,
     uncertainPrompts,
+    diagnostics,
     pauseAck: () => { paused = true; core.onRecordingPaused() },
     get stops() { return stops },
     set recordingActive(value: boolean) { recordingActive = value },
@@ -103,6 +106,37 @@ const disconnected: TeamsCallObservation = {
   active: false,
   windowTitles: []
 }
+
+/** A native-enriched heartbeat: one window and one capture session. */
+const withIdentity = (
+  title: string,
+  windowId = 'aaaaaaaaaaaaaaaa',
+  audioId = 'bbbbbbbbbbbbbbbb'
+): TeamsCallObservation => ({
+  ...connected(title),
+  continuity: { windows: [{ id: windowId, title }], audioIds: [audioId] }
+})
+
+/** The real parser only sends capture-session tokens while Teams is active, so
+ *  a silent heartbeat carries the window evidence and no audio tokens. */
+const withIdentitySilent = (
+  title: string,
+  windowId = 'aaaaaaaaaaaaaaaa'
+): TeamsCallObservation => ({
+  ...withIdentity(title, windowId),
+  active: false,
+  continuity: { windows: [{ id: windowId, title }], audioIds: [] }
+})
+
+/** Teams still holds a capture session for the call, but none is active -
+ *  what a held call looks like. */
+const withIdentityIdle = (
+  title: string,
+  windowId = 'aaaaaaaaaaaaaaaa'
+): TeamsCallObservation => ({
+  ...withIdentitySilent(title, windowId),
+  continuity: { windows: [{ id: windowId, title }], audioIds: [], audioIdle: true }
+})
 
 function calendar(title: string, startMs: number, endMs: number, reason: TeamsCallCalendarDecision['reason'] = 'eligible'): TeamsCallCalendarDecision {
   return {
@@ -452,6 +486,247 @@ function testTitleChangeCannotEndPreviousCall(): void {
   assert.equal(h.ends.length, 0)
 }
 
+function testReplacementConnectionTitleIsNeverAdopted(): void {
+  // A connection-style title may be a replacement call ringing in the same
+  // window. A new session must not be adopted from that sample.
+  const h = harness()
+  h.core.setCalendar([], h.now())
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  h.advance(5_000)
+  assert.equal(h.core.accept(h.prompts[0]), true)
+  h.core.observe(withIdentity('Calling Bob | Microsoft Teams', 'aaaaaaaaaaaaaaaa', 'cccccccccccccccc'))
+  h.advance(1_000)
+  assert.equal(h.pauses.length, 1, 'a connection title blocks adopting a new session')
+  assert.equal(h.stops, 0)
+}
+
+function testHeadsetChangeKeepsAnUninterruptedCall(): void {
+  // A device change replaces the capture session but never shows an inactive
+  // sample; the call continues on the new session.
+  const h = harness()
+  h.core.setCalendar([], h.now())
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  h.advance(5_000)
+  assert.equal(h.core.accept(h.prompts[0]), true)
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams', 'aaaaaaaaaaaaaaaa', 'cccccccccccccccc'))
+  h.advance(5_000)
+  assert.equal(h.pauses.length, 0, 'a headset change continues without pausing')
+  assert.equal(h.stops, 0)
+  assert.equal(
+    h.diagnostics.some((event) => event.event === 'same_call_verified' && event.reason === 'audio_device_changed'),
+    true,
+    'the change is logged as a device change'
+  )
+  // Another swap later in the call is still just a device change.
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams', 'aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb'))
+  h.advance(1_000)
+  assert.equal(h.pauses.length, 0, 'a second swap also continues')
+}
+
+function testSessionChangeAfterSilenceStillPauses(): void {
+  // Once the call has been quiet, a new session may be a replacement call, so
+  // the old session is not adopted.
+  const h = harness()
+  h.core.setCalendar([], h.now())
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  h.advance(5_000)
+  assert.equal(h.core.accept(h.prompts[0]), true)
+  h.core.observe(withIdentitySilent('Synthetic | Microsoft Teams'))
+  h.advance(1_000)
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams', 'aaaaaaaaaaaaaaaa', 'cccccccccccccccc'))
+  h.advance(1_000)
+  assert.equal(h.pauses.length, 1, 'a new session after a silent gap fails closed')
+  assert.equal(h.stops, 0)
+}
+
+function testHeldCallKeepsRecordingUntilTheWindowClears(): void {
+  // Live finding 11 Dec 2026: a call on hold drops to the same idle audio state
+  // as a call that ended, so the silence ceiling stopped live calls. The
+  // ceiling was removed; the window close stays the hang-up signal.
+  const h = harness()
+  h.core.setCalendar([], h.now())
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  h.advance(5_000)
+  assert.equal(h.core.accept(h.prompts[0]), true)
+  for (let elapsed = 0; elapsed < 600_000; elapsed += 1_000) {
+    h.core.observe(withIdentityIdle('Synthetic | Microsoft Teams'))
+    h.advance(1_000)
+  }
+  assert.equal(h.stops, 0, 'a held call keeps recording however long the hold lasts')
+  assert.equal(h.pauses.length, 0)
+
+  // The window finally clearing ends it, but a close this far after audio loss
+  // cannot date the end of the call.
+  h.core.observe(disconnected)
+  h.advance(1_001)
+  assert.equal(h.stops, 1, 'the window clearing still stops the recording')
+  assert.equal(h.ends.length, 0, 'a late close does not stamp a hang-up time')
+  assert.equal(
+    h.diagnostics.some((event) => event.event === 'fallback_stop' && event.reason === 'silence_timeout'),
+    true,
+    'and the stop is logged as a silence timeout'
+  )
+}
+
+function testRetitledCallWindowWithExcludedWordKeepsCapture(): void {
+  // Teams can retitle the same window to something the conservative shell
+  // classifier rejects (a meeting about "Calendar Review", say). Native IDs
+  // still prove it is the same consented call, so this must not pause.
+  const h = harness()
+  h.core.setCalendar([], h.now())
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  h.advance(5_000)
+  assert.equal(h.core.accept(h.prompts[0]), true)
+  h.core.observe(withIdentity('Calendar Review | Microsoft Teams'))
+  h.advance(5_000)
+  assert.equal(h.pauses.length, 0, 'the original window and audio session continue without pausing')
+  assert.equal(h.stops, 0)
+  h.core.observe(withIdentity('Settings handover | Microsoft Teams'))
+  h.advance(1_000)
+  assert.equal(h.pauses.length, 0, 'each retitle of the same window is still the same call')
+
+  // The identity match must not weaken the replacement guards.
+  h.core.observe(withIdentity('Calendar Review | Microsoft Teams', 'window-2'))
+  h.advance(1_000)
+  assert.equal(h.pauses.length, 1, 'a different window ID is still a different call')
+}
+
+function testRetitledWindowWithSilentAudioIsHeldNotEnded(): void {
+  // A retitled window must still count as "the call window remains", so brief
+  // audio loss is held for the silence ceiling instead of being read as a
+  // hang-up with a fabricated end time.
+  const h = harness()
+  h.core.setCalendar([], h.now())
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  h.advance(5_000)
+  assert.equal(h.core.accept(h.prompts[0]), true)
+  h.core.observe(withIdentitySilent('Calendar Review | Microsoft Teams'))
+  h.advance(1_500)
+  assert.equal(h.stops, 0, 'a retitled window with brief audio loss is not a hang-up')
+  assert.equal(h.ends.length, 0)
+  h.core.observe(withIdentity('Calendar Review | Microsoft Teams'))
+  h.advance(1_000)
+  assert.equal(h.stops, 0)
+  assert.equal(h.pauses.length, 0)
+}
+
+function testAuxiliaryCallWindowDoesNotPauseIdentifiedCall(): void {
+  // Live finding 11 Dec 2026: sharing the screen surfaced a second call-like
+  // window and the detector paused with `ambiguous_call_windows`, then stopped
+  // after the unanswered minute. The original window and capture session still
+  // matched, so the extra surface must not invalidate the consented call.
+  const h = harness()
+  h.core.setCalendar([], h.now())
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  h.advance(5_000)
+  assert.equal(h.core.accept(h.prompts[0]), true)
+  h.core.observe({
+    ...connected('Synthetic | Microsoft Teams'),
+    continuity: {
+      windows: [
+        { id: 'aaaaaaaaaaaaaaaa', title: 'Synthetic | Microsoft Teams' },
+        { id: 'dddddddddddddddd', title: 'Projector | Microsoft Teams' }
+      ],
+      audioIds: ['bbbbbbbbbbbbbbbb']
+    }
+  })
+  h.advance(5_000)
+  assert.equal(h.pauses.length, 0, 'a second call-like window must not pause the identified call')
+  assert.equal(h.stops, 0)
+
+  // Losing the identified window is still a replacement, whatever else remains.
+  h.core.observe({
+    ...connected('Projector | Microsoft Teams'),
+    continuity: {
+      windows: [{ id: 'dddddddddddddddd', title: 'Projector | Microsoft Teams' }],
+      audioIds: ['bbbbbbbbbbbbbbbb']
+    }
+  })
+  h.advance(1_000)
+  assert.equal(h.pauses.length, 1, 'losing the identified window still pauses')
+}
+
+function testPreConnectionWordInRetitleKeepsIdentifiedCall(): void {
+  // The pre-connection words are a title heuristic for a connection still being
+  // established. A connected, identified call that merely retitles to such a
+  // word ("Calling plan review") must not pause.
+  const running = harness()
+  running.core.setCalendar([], running.now())
+  running.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  running.advance(5_000)
+  assert.equal(running.core.accept(running.prompts[0]), true)
+  running.core.observe(withIdentity('Calling plan review | Microsoft Teams'))
+  running.advance(1_500)
+  assert.equal(running.pauses.length, 0, 'an identified call is not paused by a pre-connection word')
+  assert.equal(running.stops, 0)
+
+  // With its audio gone the same word may belong to a replacement call in that
+  // window, so the guard must still fail closed.
+  const silent = harness()
+  silent.core.setCalendar([], silent.now())
+  silent.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  silent.advance(5_000)
+  assert.equal(silent.core.accept(silent.prompts[0]), true)
+  silent.core.observe(withIdentitySilent('Calling Bob | Microsoft Teams'))
+  silent.advance(1_000)
+  assert.equal(silent.pauses.length, 1, 'a pre-connection word while audio is gone still pauses')
+
+  // Audio returning after any loss must not inherit consent for what may be a
+  // replacement connection in the same window.
+  const resumed = harness()
+  resumed.core.setCalendar([], resumed.now())
+  resumed.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  resumed.advance(5_000)
+  assert.equal(resumed.core.accept(resumed.prompts[0]), true)
+  resumed.core.observe(withIdentitySilent('Synthetic | Microsoft Teams'))
+  resumed.advance(1_000)
+  resumed.core.observe(withIdentity('Calling Bob | Microsoft Teams'))
+  resumed.advance(1_000)
+  assert.equal(resumed.pauses.length, 1, 'a calling title after audio loss still fails closed')
+
+  // A changed capture session is still a different call, whatever the title.
+  const replaced = harness()
+  replaced.core.setCalendar([], replaced.now())
+  replaced.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  replaced.advance(5_000)
+  assert.equal(replaced.core.accept(replaced.prompts[0]), true)
+  replaced.core.observe(withIdentitySilent('Calling plan review | Microsoft Teams'))
+  replaced.advance(1_000)
+  replaced.core.observe(
+    withIdentity('Calling plan review | Microsoft Teams', 'aaaaaaaaaaaaaaaa', 'cccccccccccccccc')
+  )
+  replaced.advance(1_000)
+  assert.equal(replaced.pauses.length, 1, 'a new session after a silent gap is treated as a different call')
+
+  // The same word on an unidentified connection still fails closed.
+  const fresh = harness()
+  fresh.core.setCalendar([], fresh.now())
+  fresh.core.observe(withIdentity('Calling plan review | Microsoft Teams'))
+  fresh.advance(6_000)
+  assert.deepEqual(fresh.prompts, [], 'a pre-connection title still suppresses a new prompt')
+}
+
+function testLateWindowCloseDoesNotStampAHangupTime(): void {
+  // Audio stopped long before the window closed, so the close cannot date the
+  // end of the call. Stop without claiming an end time.
+  const h = harness()
+  h.core.setCalendar([], h.now())
+  h.core.observe(withIdentity('Synthetic | Microsoft Teams'))
+  h.advance(5_000)
+  assert.equal(h.core.accept(h.prompts[0]), true)
+  h.core.observe(withIdentitySilent('Synthetic | Microsoft Teams'))
+  h.advance(30_000)
+  h.core.observe(disconnected)
+  h.advance(1_001)
+  assert.equal(h.stops, 1, 'the call still ends')
+  assert.equal(h.ends.length, 0, 'a late window close must not stamp a hang-up time')
+  assert.equal(
+    h.diagnostics.some((event) => event.event === 'fallback_stop' && event.reason === 'silence_timeout'),
+    true,
+    'the stop is recorded as a silence timeout'
+  )
+}
+
 function testAudioLossWithCallWindowCannotEndRecording(): void {
   const h = harness()
   h.core.setCalendar([], h.now())
@@ -739,6 +1014,12 @@ function testRecoveryRequiresContinueAndStableSameCall(): void {
   different.paused = false
   for (let n = 0; n < 60; n++) { different.core.observe(connected('Different Person | Microsoft Teams')); different.advance(1_000) }
   assert.equal(different.pauses.length, 2, 'different call cannot restore the original call identity')
+  assert.deepEqual(different.diagnostics, [
+    { event: 'uncertainty', reason: 'scan_unknown' },
+    { event: 'continue', reason: 'explicit_continue' },
+    { event: 'recovery_blocked', reason: 'call_title_changed' },
+    { event: 'uncertainty', reason: 'continuation_expired' }
+  ], 'diagnostics expose bounded reasons, never raw Teams titles or nonces')
 }
 
 function testRecoveryInterruptedAndReplacementRemainDetached(): void {
@@ -784,7 +1065,121 @@ function testCancelledDeclinedBookingsDoNotSuppress() {
   }
 }
 
+function testRosterTitleChangeKeepsOriginalWindowAndAudio(): void {
+  const h = harness()
+  const observation = (title: string, windowId = 'w1', audioId = 'a1') => ({
+    ...connected(title), continuity: { windows: [{ title, id: windowId }], audioIds: [audioId] }
+  })
+  h.core.setCalendar([], h.now())
+  h.core.observe(observation('Original | Microsoft Teams'))
+  h.advance(5_000)
+  assert.equal(h.core.accept(h.prompts[0]), true)
+  h.core.observe(observation('Original, New Participant | Microsoft Teams'))
+  assert.equal(h.pauses.length, 0, 'an established window and active audio session survive a title-only change')
+  h.core.observe(observation('Original | Microsoft Teams'))
+  assert.equal(h.pauses.length, 0, 'leaving can restore the original title without a pause')
+  h.core.observe({ ...disconnected, continuity: { windows: [], audioIds: [] } })
+  h.advance(1_000)
+  assert.equal(h.ends.length, 1, 'same-call tracking still reports a real hang-up')
+  assert.equal(h.stops, 1)
+  assert.ok(h.diagnostics.some(event => JSON.stringify(event) === JSON.stringify({ event: 'same_call_verified', reason: 'title_changed' })))
+  assert.doesNotMatch(JSON.stringify(h.diagnostics), /Original|New Participant|w1|a1/)
+}
+
+function testNativeIdentityNeverFollowsAReplacementOrAmbiguousCall(): void {
+  const title = 'Original | Microsoft Teams'
+  const primary = { id: 'w1', title }
+  const alternate = { id: 'w2', title }
+  for (const [label, continuity, reason] of [
+    ['replacement with the same title', { windows: [alternate], audioIds: ['a1'] }, 'window_identity_lost'],
+    // A new session on the original window with no silent gap is a device
+    // change and now continues; see testHeadsetChangeKeepsAnUninterruptedCall.
+    ['multiple audio sessions', { windows: [primary], audioIds: ['a1', 'a2'] }, 'audio_identity_lost'],
+    ['missing continuity data', undefined, 'window_identity_lost']
+  ] as const) {
+    const h = harness()
+    h.core.setCalendar([], h.now())
+    h.core.observe({ ...connected(title), continuity: { windows: [primary], audioIds: ['a1'] } })
+    h.advance(5_000)
+    assert.ok(h.core.accept(h.prompts[0]))
+    const other = continuity ? { windows: [...continuity.windows], audioIds: [...continuity.audioIds] } : undefined
+    h.core.observe({ ...connected(title), continuity: other })
+    assert.equal(h.pauses.length, 1, label)
+    assert.ok(h.diagnostics.some(event => JSON.stringify(event) === JSON.stringify({ event: 'uncertainty', reason })), label)
+    h.pauseAck()
+    assert.equal(h.core.respondToUncertainty(h.uncertainPrompts[0].decisionNonce, 'continue'), true)
+    h.paused = false
+    for (let second = 0; second < 60; second++) {
+      h.core.observe({ ...connected(title), continuity: other })
+      h.advance(1_000)
+    }
+    assert.equal(h.pauses.length, 2, `${label}: cannot silently restore tracking after Continue`)
+    assert.equal(h.ends.length, 0, `${label}: not a confirmed hang-up`)
+  }
+
+  // A second call-like window with the same title used to pause. The 11 Dec
+  // live run showed screen sharing creating exactly that surface, which paused
+  // and then stopped a healthy call. Our own window and session still match, so
+  // the extra surface belongs to a call we are not recording.
+  {
+    const h = harness()
+    h.core.setCalendar([], h.now())
+    h.core.observe({ ...connected(title), continuity: { windows: [primary], audioIds: ['a1'] } })
+    h.advance(5_000)
+    assert.ok(h.core.accept(h.prompts[0]))
+    h.core.observe({ ...connected(title), continuity: { windows: [primary, alternate], audioIds: ['a1'] } })
+    h.advance(5_000)
+    assert.equal(h.pauses.length, 0, 'a second call-like surface does not invalidate the identified call')
+    assert.equal(h.stops, 0)
+    // Losing our own window is still a replacement.
+    h.core.observe({ ...connected(title), continuity: { windows: [alternate], audioIds: ['a1'] } })
+    h.advance(1_000)
+    assert.equal(h.pauses.length, 1, 'losing the identified window still pauses')
+  }
+}
+
+function testNativePromptRequiresUnambiguousContinuity(): void {
+  const h = harness()
+  const title = 'Original | Microsoft Teams'
+  const windows = [{ id: 'w1', title }]
+  h.core.setCalendar([], h.now())
+  h.core.observe({ ...connected(title), continuity: { windows, audioIds: [] } })
+  h.advance(5_000)
+  assert.equal(h.prompts.length, 0, 'new helper cannot start on unknown audio identity')
+  h.core.observe({ ...connected(title), continuity: { windows, audioIds: ['a1', 'a2'] } })
+  h.advance(5_000)
+  assert.equal(h.prompts.length, 0, 'new helper cannot start on ambiguous audio identity')
+  h.core.observe({ ...connected(title), continuity: { windows, audioIds: ['a1'] } })
+  h.advance(5_000)
+  assert.equal(h.prompts.length, 1, 'reliable observation preserves ad-hoc prompt')
+}
+
+function testQueuedStartLosesPermissionBeforeCaptureAcknowledgement(): void {
+  const title = 'Synthetic | Microsoft Teams'
+  const sample = (id: string, active = true) => ({
+    ...connected(title), active, windowTitles: active ? [title] : [],
+    continuity: { windows: active ? [{ id, title }] : [], audioIds: active ? [id] : [] }
+  })
+  for (const changed of [sample('replacement'), sample('original', false)]) {
+    const h = harness()
+    h.core.setCalendar([], h.now())
+    h.core.observe(sample('original'))
+    h.advance(5_000)
+    const nonce = h.prompts[0]
+    assert.ok(h.core.accept(nonce))
+    h.recordingActive = false // Request is queued; renderer has not yet acknowledged capture.
+    assert.equal(h.core.allowsPendingStart(nonce), true)
+    assert.equal(h.core.allowsPendingStart('wrong-nonce'), false)
+    h.core.observe(changed)
+    assert.equal(h.core.allowsPendingStart(nonce), false, 'a late capture cannot be confirmed after identity loss or hang-up')
+  }
+}
+
 const checks = [
+  testQueuedStartLosesPermissionBeforeCaptureAcknowledgement,
+  testNativeIdentityNeverFollowsAReplacementOrAmbiguousCall,
+  testNativePromptRequiresUnambiguousContinuity,
+  testRosterTitleChangeKeepsOriginalWindowAndAudio,
   testCancelledDeclinedBookingsDoNotSuppress,
   testRecoveryInterruptedAndReplacementRemainDetached,
   testScreenSharingSurfacesPreserveOriginalCall,
@@ -796,6 +1191,15 @@ const checks = [
   testContinueNeedsExplicitActionAndIsBounded,
   testPauseAckFailureAndReplacementRecordingCannotBeStopped,
   testCalendarRefreshClosesVisiblePrompt,
+  testReplacementConnectionTitleIsNeverAdopted,
+  testHeadsetChangeKeepsAnUninterruptedCall,
+  testSessionChangeAfterSilenceStillPauses,
+  testHeldCallKeepsRecordingUntilTheWindowClears,
+  testRetitledCallWindowWithExcludedWordKeepsCapture,
+  testRetitledWindowWithSilentAudioIsHeldNotEnded,
+  testAuxiliaryCallWindowDoesNotPauseIdentifiedCall,
+  testPreConnectionWordInRetitleKeepsIdentifiedCall,
+  testLateWindowCloseDoesNotStampAHangupTime,
   testAudioLossWithCallWindowCannotEndRecording,
   testLingeringCallWindowAtHangupStopsOnceWindowClears,
   testDeviceBlipWithCallWindowDoesNotEndOrDetach,

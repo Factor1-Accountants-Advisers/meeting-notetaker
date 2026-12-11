@@ -33,6 +33,24 @@ pub struct TeamsCallObservation {
     pub active: Option<bool>,
     pub pre_join: bool,
     pub window_titles: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continuity: Option<TeamsContinuity>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamsContinuity {
+    pub windows: Vec<TeamsWindow>,
+    pub audio_ids: Vec<String>,
+    /// A Teams capture session exists but none is Active (for example the call
+    /// is on hold). Distinguishes a held call from a call that has ended.
+    pub audio_idle: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TeamsWindow {
+    pub id: String,
+    pub title: String,
 }
 
 #[derive(Default)]
@@ -96,6 +114,7 @@ impl TeamsObservationEmitter {
             active,
             pre_join,
             window_titles,
+            continuity: None,
         }
     }
 }
