@@ -1950,6 +1950,7 @@ function App(): JSX.Element {
           onSignOut={signOut}
           signingIn={signingIn}
           signInError={signInError}
+          onSetUpVoiceprint={() => setEnrollmentAttempt((n) => n + 1)}
         />
         {currentPerson && !enrolmentSatisfied && (
           <EnrollmentModal

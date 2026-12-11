@@ -364,11 +364,11 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_enroll_registers_centrally_with_server_stamped_consent(self):
-        with patch("app.routers.people.PyannoteAIClient") as mock_client_cls, \
+        with patch("app.routers.people.get_enrolment_provider") as mock_provider, \
                 patch("app.routers.people.get_settings") as mock_get_settings, \
                 patch("app.routers.people.central_enrolment_required", return_value=True):
             mock_get_settings.return_value = self._patched_settings()
-            mock_client_cls.return_value.extract_voiceprint_from_audio.return_value = "vp-test"
+            mock_provider.return_value.create_voiceprints.return_value = ["vp-test", "vp-test", "vp-test"]
 
             person = await enroll(
                 "joseph@factor1.com.au",
@@ -397,11 +397,11 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_central_registration_failure_returns_502_and_no_false_success(self):
         person = next(p for p in store.PEOPLE if p.employee_id == "joseph@factor1.com.au")
-        with patch("app.routers.people.PyannoteAIClient") as mock_client_cls, \
+        with patch("app.routers.people.get_enrolment_provider") as mock_provider, \
                 patch("app.routers.people.get_settings") as mock_get_settings, \
                 patch("app.routers.people.central_enrolment_required", return_value=True):
             mock_get_settings.return_value = self._patched_settings()
-            mock_client_cls.return_value.extract_voiceprint_from_audio.return_value = "vp-test"
+            mock_provider.return_value.create_voiceprints.return_value = ["vp-test", "vp-test", "vp-test"]
             get_storage_api_client().fail_next = True
 
             with self.assertRaises(HTTPException) as ctx:
@@ -431,11 +431,11 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_enroll_without_central_requirement_skips_registration(self):
-        with patch("app.routers.people.PyannoteAIClient") as mock_client_cls, \
+        with patch("app.routers.people.get_enrolment_provider") as mock_provider, \
                 patch("app.routers.people.get_settings") as mock_get_settings, \
                 patch("app.routers.people.central_enrolment_required", return_value=False):
             mock_get_settings.return_value = self._patched_settings()
-            mock_client_cls.return_value.extract_voiceprint_from_audio.return_value = "vp-test"
+            mock_provider.return_value.create_voiceprints.return_value = ["vp-test", "vp-test", "vp-test"]
 
             person = await enroll(
                 "joseph@factor1.com.au",
@@ -455,11 +455,11 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
         param 404s against the lowercase-keyed local registry. Normalizing in
         enroll() keeps the central person_id and local registry key
         consistently lowercase (IN-379 review)."""
-        with patch("app.routers.people.PyannoteAIClient") as mock_client_cls, \
+        with patch("app.routers.people.get_enrolment_provider") as mock_provider, \
                 patch("app.routers.people.get_settings") as mock_get_settings, \
                 patch("app.routers.people.central_enrolment_required", return_value=True):
             mock_get_settings.return_value = self._patched_settings()
-            mock_client_cls.return_value.extract_voiceprint_from_audio.return_value = "vp-test"
+            mock_provider.return_value.create_voiceprints.return_value = ["vp-test", "vp-test", "vp-test"]
 
             person = await enroll(
                 "Joseph@Factor1.com.au",
@@ -478,7 +478,7 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(enrolment.person_id, "oid-123")
 
     async def test_missing_oid_fails_before_provider_work(self):
-        with patch("app.routers.people.PyannoteAIClient") as mock_client_cls, \
+        with patch("app.routers.people.get_enrolment_provider") as mock_provider, \
                 patch("app.routers.people.central_enrolment_required", return_value=True):
             with self.assertRaises(HTTPException) as ctx:
                 await enroll(
@@ -491,10 +491,10 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
                 )
 
         self.assertEqual(ctx.exception.status_code, 502)
-        mock_client_cls.assert_not_called()
+        mock_provider.return_value.create_voiceprints.assert_not_called()
 
     async def test_missing_storage_token_fails_before_provider_work(self):
-        with patch("app.routers.people.PyannoteAIClient") as mock_client_cls, \
+        with patch("app.routers.people.get_enrolment_provider") as mock_provider, \
                 patch("app.routers.people.central_enrolment_required", return_value=True):
             with self.assertRaises(HTTPException) as ctx:
                 await enroll(
@@ -507,10 +507,10 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
                 )
 
         self.assertEqual(ctx.exception.status_code, 502)
-        mock_client_cls.assert_not_called()
+        mock_provider.return_value.create_voiceprints.assert_not_called()
 
     async def test_signed_in_email_mismatch_fails_before_provider_work(self):
-        with patch("app.routers.people.PyannoteAIClient") as mock_client_cls, \
+        with patch("app.routers.people.get_enrolment_provider") as mock_provider, \
                 patch("app.routers.people.central_enrolment_required", return_value=True):
             with self.assertRaises(HTTPException) as ctx:
                 await enroll(
@@ -523,7 +523,7 @@ class CentralRegistrationTests(unittest.IsolatedAsyncioTestCase):
                 )
 
         self.assertEqual(ctx.exception.status_code, 403)
-        mock_client_cls.assert_not_called()
+        mock_provider.return_value.create_voiceprints.assert_not_called()
 
 
 class FlagReenrollmentNormalizationTests(unittest.IsolatedAsyncioTestCase):

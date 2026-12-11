@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     pyannote_api_key: str = ""
     pyannote_api_endpoint: str = "https://api.pyannote.ai"
     pyannote_model_version: str = "precision-2"
+    # Explicit opt-in only: enrolling with synthetic voiceprints would mark a
+    # person enrolled while leaving them unmatchable, so this never switches on
+    # by itself the way the other provider stubs do.
+    voiceprint_stub_enabled: bool = False
     pyannote_transcription_model: str = ""
     pyannote_transcription_language: str = ""
     pyannote_poll_interval_seconds: int = 10

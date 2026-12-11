@@ -63,6 +63,7 @@ export function PreviewStates(): JSX.Element {
             onSignIn={() => undefined}
             onRetry={() => undefined}
             onSignOut={() => undefined}
+            onSetUpVoiceprint={() => undefined}
           />
           {index === WIZARD_INDEX && (
             <EnrollmentModal

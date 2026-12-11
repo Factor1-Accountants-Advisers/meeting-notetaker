@@ -23,6 +23,12 @@ interface Props {
   onSignOut: () => void
   signingIn?: boolean
   signInError?: string | null
+  /**
+   * "not-enrolled" only. The enrolment wizard normally opens over this screen by
+   * itself, so this is a safety net: without it the state offers nothing but
+   * "Sign out", and a user whose wizard failed to mount has no way forward.
+   */
+  onSetUpVoiceprint?: () => void
 }
 
 const NO_REENROL = 'You don’t need to record a new voiceprint.'
@@ -68,7 +74,8 @@ export function EnrolmentGateScreen({
   onRetry,
   onSignOut,
   signingIn = false,
-  signInError = null
+  signInError = null,
+  onSetUpVoiceprint
 }: Props): JSX.Element {
   const { heading, body } = copyFor(view)
   // Two different failures, two different weights. A service that cannot be
@@ -113,6 +120,11 @@ export function EnrolmentGateScreen({
         {view.kind === 'sign-in-required' && (
           <button type="button" disabled={signingIn} onClick={onSignIn} className={PRIMARY_BUTTON}>
             {signingIn ? 'Signing in…' : 'Sign in again'}
+          </button>
+        )}
+        {view.kind === 'not-enrolled' && onSetUpVoiceprint && (
+          <button type="button" onClick={onSetUpVoiceprint} className={PRIMARY_BUTTON}>
+            Set up voiceprint
           </button>
         )}
         {tone !== null && (

@@ -10,7 +10,11 @@ from fastapi import APIRouter, Header, HTTPException, status
 from app import store
 from app.config import get_settings
 from app.schemas import CurrentUserRequest, EnrollRequest, EnrolmentStatus, PersonEnrollment
-from app.services.pyannote_client import PyannoteAIClient, PyannoteAIError, PyannotePollConfig
+from app.services.pyannote_client import PyannoteAIError
+from app.services.voiceprint_enrolment import (
+    VoiceprintEnrolmentUnavailable,
+    get_enrolment_provider,
+)
 from app.services.storage_api import (
     CentralEnrolment,
     DirectoryEntry,
@@ -299,37 +303,21 @@ async def enroll(
     # Create one pyannoteAI voiceprint per clip. The app records three short
     # samples so identification can later submit multiple same-person provider
     # voiceprints with distinct internal labels. Raw clips are never stored.
+    # Provider selection lives in services/voiceprint_enrolment.py, like every
+    # other cloud dependency here. Without a key and without the explicit stub
+    # opt-in this still refuses with 503; nothing about production changed.
     settings = get_settings()
-    if not settings.pyannote_api_key:
+    try:
+        enrolment_provider = get_enrolment_provider()
+    except VoiceprintEnrolmentUnavailable as exc:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "pyannoteAI API key is not configured",
-        )
+        ) from exc
     voiceprint_repo = get_voiceprint_repository()
 
     def create_voiceprints() -> list[str]:
-        client = PyannoteAIClient(
-            settings.pyannote_api_key,
-            settings.pyannote_api_endpoint or "https://api.pyannote.ai",
-        )
-        poll = PyannotePollConfig(
-            interval_seconds=settings.pyannote_poll_interval_seconds,
-            timeout_seconds=settings.pyannote_poll_timeout_seconds,
-        )
-        values: list[str] = []
-        suffix = ".webm" if "webm" in body.mime_type else ".bin"
-        for i, clip in enumerate(clips):
-            values.append(
-                client.extract_voiceprint_from_audio(
-                    clip,
-                    media_prefix=f"voiceprint-samples/{employee_id}/clip-{i + 1}",
-                    model=settings.pyannote_model_version or "precision-2",
-                    suffix=suffix,
-                    content_type=body.mime_type,
-                    poll=poll,
-                )
-            )
-        return values
+        return enrolment_provider.create_voiceprints(employee_id, clips, body.mime_type)
 
     try:
         provider_voiceprints = await asyncio.to_thread(create_voiceprints)
