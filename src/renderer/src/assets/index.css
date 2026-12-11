@@ -284,6 +284,59 @@ svg.lucide {
   transform: scale(0.985);
 }
 
+/* Wizard step transition: a short lift and fade on every step change. Keyed on
+   the step, so the element remounts and the animation replays. */
+@keyframes mn-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mn-step {
+  animation: mn-step-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Success mark: the tick settles with a small overshoot, once. */
+@keyframes mn-check-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.mn-check {
+  animation: mn-check-in 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* A single expanding ring behind it — the only "celebration" on the screen. */
+@keyframes mn-ring-out {
+  from {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+.mn-ring {
+  animation: mn-ring-out 900ms ease-out 160ms both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
