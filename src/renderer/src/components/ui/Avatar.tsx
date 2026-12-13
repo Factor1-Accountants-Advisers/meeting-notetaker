@@ -5,6 +5,16 @@ export interface Person {
   tone: Tone
 }
 
+/**
+ * Initials for a signed-in user's avatar. Tolerates a missing or sparse name so
+ * the shell never renders an empty circle.
+ */
+export function initialsOf(userName: string | undefined): string {
+  const parts = (userName ?? '').split(' ').filter(Boolean)
+  const letters = parts.slice(0, 2).map((part) => part[0])
+  return letters.length > 0 ? letters.join('').toUpperCase() : '?'
+}
+
 export function Avatar({
   initials,
   tone,

@@ -3,6 +3,8 @@ import { acknowledgeCallEnd, queueCallEnd, replayCallEndOutbox } from './lib/pro
 import { findPromptedCallMeetingId, promptedCallRecoveryAction, resumeApprovedPromptedSharing, withPromptedCallEnded } from './lib/promptedCallRecovery'
 import { shouldHandleAutoStop } from './lib/promptedCallStopGuard'
 import { AppShell } from './components/shell/AppShell'
+import { AuthFrame } from './components/shell/AuthFrame'
+import { BootScreen } from './components/shell/BootScreen'
 import { EnrollmentModal } from './components/EnrollmentModal'
 import { HomeScreen, type InviteeResurfacedCard } from './screens/HomeScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
@@ -33,13 +35,21 @@ import {
   type EnrolmentStatus,
   type GraphMeetingMetadata,
   type ManualMeetingAttendee,
-  type MeetingDto,
   type SystemAudioSegmentUpload
 } from './lib/api'
 import { capture, type CaptureStatus, type SystemSegment } from './lib/capture'
 import { resolveDryRunMatch, formatDryRunLog } from './lib/audioRoutingDryRun'
 import { chooseMicDeviceId } from './lib/micDeviceChoice'
 import { deliveryOutcomeNotice } from './lib/deliveryNotice'
+import {
+  blobDeliveryNotice,
+  BLOB_DELIVERY_FALLBACK,
+  BLOB_DELIVERY_SLOW_POLL_AFTER_MS,
+  BLOB_DELIVERY_TAKING_LONGER,
+  type BlobDeliveryNotice,
+  type BlobDeliveryState,
+  type PostCaptureNotice
+} from './lib/feedback'
 import {
   canSendLater,
   DISMISSED_INVITEE_CARDS_KEY,
@@ -60,7 +70,7 @@ import { audioDurationSeconds, blobToBase64 } from './lib/recorder'
 import { elapsedMs } from './screens/RecordingScreen'
 import { useTheme } from './lib/theme'
 import type { ScreenId } from './lib/nav'
-import type { BlobStatus, StaffMember } from './data/mock'
+import type { StaffMember } from './data/mock'
 
 const USER_KEY = 'mn.user'
 
@@ -127,33 +137,6 @@ async function toSegmentUploads(segments: SystemSegment[]): Promise<SystemAudioS
   )
 }
 
-type PostCaptureState =
-  | 'processing'
-  // IN-488: notes are ready and delivery is held on the owner's answer.
-  | 'awaiting_invitees'
-  | 'emailing'
-  | 'ready'
-  | 'upload_failed'
-  | 'processing_failed'
-  | 'email_failed'
-
-type PostCaptureNotice = {
-  state: PostCaptureState
-  meetingId: string
-  title: string
-  message: string
-  // IN-391 category code for the *_failed states (Task 7b). Three-way:
-  // a real FailureCategory string when a classified DTO was in scope; null
-  // when the state is a genuine failure but no DTO carried a code (renders
-  // the same "Processing error" fallback the chips use); omitted/undefined
-  // when the notice is NOT actually a failure (the email-unconfirmed
-  // sub-case of 'email_failed' — IN-478 — must never show a Failed: label).
-  errorCode?: string | null
-  // IN-488. awaiting_invitees: the people being asked about. ready: present
-  // only when "Send to N invitees" is offered.
-  invitees?: InviteeCandidate[]
-} | null
-
 type InviteeAnswer = { approved: boolean; source: InviteeDecisionSource }
 
 /** First answer wins (spec §4): the resolver is removed as it is used, so a
@@ -168,47 +151,6 @@ function settleInviteeHold(
   holds.delete(meetingId)
   resolve(answer)
   return true
-}
-
-type BlobDeliveryNotice = {
-  status: BlobStatus
-  meetingId: string
-  title: string
-  message: string
-  retrying: boolean
-  errorCode?: string | null
-}
-
-type BlobDeliveryState = Pick<MeetingDto, 'blob_status' | 'blob_error_message' | 'blob_error_code'>
-
-const BLOB_DELIVERY_FALLBACK = 'Secure storage upload failed. Retry when connected.'
-const BLOB_DELIVERY_TAKING_LONGER =
-  'Secure storage is taking longer than expected. You can continue working while it finishes.'
-const BLOB_DELIVERY_SLOW_POLL_AFTER_MS = 10 * 60 * 1000
-
-function blobDeliveryNotice(
-  meetingId: string,
-  title: string,
-  meeting: BlobDeliveryState,
-  retrying: boolean,
-  pendingMessage = 'Saving meeting record to secure storage…'
-): BlobDeliveryNotice {
-  const status = meeting.blob_status
-  return {
-    status,
-    meetingId,
-    title,
-    message:
-      status === 'uploaded'
-        ? 'Meeting record saved to secure storage.'
-        : status === 'pending'
-          ? pendingMessage
-          : meeting.blob_error_message ?? BLOB_DELIVERY_FALLBACK,
-    retrying: status === 'pending' && retrying,
-    // No blob-status equivalent of "unconfirmed" exists, so it's always safe
-    // to thread the DTO's code straight through (null on success/pending).
-    errorCode: meeting.blob_error_code
-  }
 }
 
 type LiveRecordingSession = RecordingSession & { recordingKey: string }
@@ -1190,7 +1132,7 @@ function App(): JSX.Element {
   }, [signedInEmail])
 
   if (!authChecked) {
-    return <div className="flex h-full items-center justify-center bg-page"><span className="h-5 w-5 animate-spin rounded-full border-2 border-edge-tertiary border-t-brand-blue" /></div>
+    return <BootScreen />
   }
 
   if (!user) {
@@ -2000,21 +1942,19 @@ function App(): JSX.Element {
     const gateView: GateView = enrollmentLoading
       ? { kind: 'checking' }
       : gateFailure ?? (currentPerson ? { kind: 'not-enrolled' } : { kind: 'checking' })
-    return (
-      <div className="relative flex h-full flex-col items-center justify-center bg-page px-6">
-        <EnrolmentGateScreen
-          view={gateView}
-          onSignIn={() => void signInAgain()}
-          onRetry={() => setEnrollmentAttempt((n) => n + 1)}
-          onSignOut={signOut}
-          signingIn={signingIn}
-          signInError={signInError}
-        />
-        {currentPerson && !enrolmentSatisfied && (
-          <EnrollmentModal
-            person={currentPerson}
-            required
-            onClose={() => undefined}
+    // The wizard is the whole screen while it is required: rendering it inline in
+    // the frame means the window is exactly its height, with no gate card behind
+    // it and no reserved dead space. The gate card returns if it is ever shown
+    // without a wizard (e.g. the account cannot be loaded).
+    if (currentPerson && !enrolmentSatisfied) {
+      return (
+        <div className="h-full bg-page">
+          <AuthFrame>
+            <EnrollmentModal
+              person={currentPerson}
+              required
+              inline
+              onClose={() => undefined}
             onEnrolled={(updated) => {
               setCurrentPerson(updated)
               setGateFailure(null)
@@ -2030,13 +1970,28 @@ function App(): JSX.Element {
               // signs out before this refetch resolves) can't apply a stale
               // status to the next session.
               const epoch = enrolmentEpochRef.current
-              void fetchEnrolmentStatus().then((status) => {
-                if (enrolmentEpochRef.current !== epoch) return
-                setEnrolmentStatus(status)
-              })
-            }}
-          />
-        )}
+                void fetchEnrolmentStatus().then((status) => {
+                  if (enrolmentEpochRef.current !== epoch) return
+                  setEnrolmentStatus(status)
+                })
+              }}
+            />
+          </AuthFrame>
+        </div>
+      )
+    }
+
+    return (
+      <div className="relative h-full bg-page">
+        <EnrolmentGateScreen
+          view={gateView}
+          onSignIn={() => void signInAgain()}
+          onRetry={() => setEnrollmentAttempt((n) => n + 1)}
+          onSignOut={signOut}
+          signingIn={signingIn}
+          signInError={signInError}
+          onSetUpVoiceprint={() => setEnrollmentAttempt((n) => n + 1)}
+        />
       </div>
     )
   }
@@ -2068,8 +2023,7 @@ function App(): JSX.Element {
 
   return (
     <AppShell
-      active={view === 'recording' || view === 'voiceprint-admin' ? null : view}
-      onSelect={navigate}
+      windowControlsInContent={view === 'home' || view === 'settings'}
       recordingState={shellRecordingState}
       statusText={shellStatusText}
       statusDetail={shellStatusDetail}
@@ -2079,7 +2033,6 @@ function App(): JSX.Element {
       onOpenRecording={
         recording && autoRecordingState !== 'processing' ? () => setView('recording') : null
       }
-      userName={user?.name}
     >
       {view === 'recording' && recording && (
         <RecordingScreen
@@ -2109,6 +2062,8 @@ function App(): JSX.Element {
       )}
       {view === 'home' && (
         <HomeScreen
+          onOpenSettings={() => navigate('settings')}
+          userName={user?.name}
           onStartRecording={(title, attendees, durationMinutes) =>
             void startManualRecording(title, attendees, durationMinutes)
           }

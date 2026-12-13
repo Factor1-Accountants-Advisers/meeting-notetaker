@@ -1,8 +1,10 @@
 import { useState } from 'react'
+
+/** One action-button style for every notice card (they had five drifted copies). */
+const NOTICE_ACTION = 'rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info'
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronDown,
   Loader2,
   Mail,
   Mic,
@@ -10,6 +12,8 @@ import {
   Users,
   XCircle
 } from 'lucide-react'
+import { Spinner } from '@renderer/components/ui/Spinner'
+import { PanelControls } from '@renderer/components/shell/PanelControls'
 import { Card } from '@renderer/components/ui/Card'
 import {
   AttendeePicker,
@@ -126,6 +130,10 @@ interface HomeProps {
   }[]
   onDismissBlobDeliveryNotice?: (meetingId: string) => void
   onRetryBlobDelivery?: (meetingId: string, title: string) => void
+  /** Settings and the signed-in avatar live in the capture card's top-right
+   *  corner: the window keeps no chrome of its own to hold them. */
+  onOpenSettings?: () => void
+  userName?: string
 }
 
 export function HomeScreen({
@@ -151,7 +159,9 @@ export function HomeScreen({
   onDismissInviteeCard,
   blobDeliveryNotices,
   onDismissBlobDeliveryNotice,
-  onRetryBlobDelivery
+  onRetryBlobDelivery,
+  onOpenSettings,
+  userName
 }: HomeProps): JSX.Element {
   const { data: staff, offline } = useLive(
     previewMode ? async () => sampleStaff : fetchPeople,
@@ -211,6 +221,8 @@ export function HomeScreen({
         recordingActive={recordingState !== undefined && recordingState !== 'idle'}
         people={staff}
         directoryUnavailable={offline}
+        onOpenSettings={onOpenSettings}
+        userName={userName}
       />
     </div>
   )
@@ -265,7 +277,7 @@ function BlobDeliveryNoticeCard({
             <button
               type="button"
               disabled={notice.retrying}
-              className="rounded-sm border-[0.5px] border-current px-2 py-1 text-[12px] opacity-85 hover:opacity-100 focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
+              className="rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
               onClick={() => onRetry(notice.meetingId, notice.title)}
             >
               {notice.retrying ? 'Retrying…' : 'Retry upload'}
@@ -308,7 +320,7 @@ function InterruptedRecordingNotice({
       })
 
   return (
-    <div className="rounded-md border-[0.5px] border-edge-secondary bg-bg-warning px-3 py-2.5 text-content-warning">
+    <div className="rounded-lg border border-edge-warning bg-bg-warning px-3 py-2.5 text-content-warning">
       <div className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 shrink-0" size={16} strokeWidth={1.75} />
         <div className="min-w-0 flex-1">
@@ -322,7 +334,7 @@ function InterruptedRecordingNotice({
           {onRecover && (
             <button
               type="button"
-              className="rounded-sm border-[0.5px] border-current px-2 py-1 text-[12px] opacity-85 hover:opacity-100"
+              className="rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info"
               onClick={() => onRecover(entry.key)}
             >
               Upload for transcription
@@ -364,7 +376,7 @@ function UnuploadedRecordingNotice({
       })
 
   return (
-    <div className="rounded-md border-[0.5px] border-edge-secondary bg-bg-warning px-3 py-2.5 text-content-warning">
+    <div className="rounded-lg border border-edge-warning bg-bg-warning px-3 py-2.5 text-content-warning">
       <div className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 shrink-0" size={16} strokeWidth={1.75} />
         <div className="min-w-0 flex-1">
@@ -378,7 +390,7 @@ function UnuploadedRecordingNotice({
           {onRetry && (
             <button
               type="button"
-              className="rounded-sm border-[0.5px] border-current px-2 py-1 text-[12px] opacity-85 hover:opacity-100"
+              className="rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info"
               onClick={() => onRetry(entry.meetingId, entry.title)}
             >
               Upload for transcription
@@ -421,10 +433,10 @@ function InviteeResurfacedNotice({
     ? 'border-edge-info bg-bg-info text-content-info'
     : 'border-edge-success bg-bg-success text-content-success'
   const buttonClass =
-    'rounded-sm border-[0.5px] border-current px-2 py-1 text-[12px] opacity-85 hover:opacity-100'
+    NOTICE_ACTION
 
   return (
-    <div className={`rounded-md border-[0.5px] px-3 py-2.5 ${toneClass}`}>
+    <div className={`rounded-lg border px-3 py-2.5 ${toneClass}`}>
       <div className="flex items-start gap-2">
         <div className="mt-0.5 shrink-0">
           {unfinished ? (
@@ -506,7 +518,7 @@ function PostCaptureNotice({
     ) : awaiting ? (
       <Mail size={16} strokeWidth={1.75} />
     ) : (
-      <Loader2 className="animate-spin" size={16} strokeWidth={1.75} />
+      <Spinner size={16} />
     )
   const toneClass =
     notice.state === 'ready'
@@ -527,10 +539,10 @@ function PostCaptureNotice({
   const namesLine = awaiting ? inviteeNamesLine(invitees) : null
   const sendLater = notice.state === 'ready' && invitees.length > 0
   const buttonClass =
-    'rounded-sm border-[0.5px] border-current px-2 py-1 text-[12px] opacity-85 hover:opacity-100'
+    NOTICE_ACTION
 
   return (
-    <div className={`rounded-md border-[0.5px] px-3 py-2.5 ${toneClass}`}>
+    <div className={`rounded-lg border px-3 py-2.5 ${toneClass}`}>
       <div className="flex items-start gap-2">
         <div className="mt-0.5 shrink-0">{icon}</div>
         <div className="min-w-0 flex-1">
@@ -597,7 +609,9 @@ function CaptureCard({
   onUpload,
   recordingActive = false,
   people,
-  directoryUnavailable
+  directoryUnavailable,
+  onOpenSettings,
+  userName
 }: {
   onStart: (title: string, attendees: ManualAttendee[], durationMinutes: number) => void
   onUpload: (title: string, file: File, attendees: ManualAttendee[]) => void
@@ -605,26 +619,29 @@ function CaptureCard({
   recordingActive?: boolean
   people: StaffMember[]
   directoryUnavailable: boolean
+  onOpenSettings?: () => void
+  userName?: string
 }): JSX.Element {
   const [title, setTitle] = useState('')
   const [durationText, setDurationText] = useState(String(ADHOC_DURATION_DEFAULT_MINUTES))
   const [attendees, setAttendees] = useState<ManualAttendee[]>([])
-  const [attendeesOpen, setAttendeesOpen] = useState(false)
   const hasTitle = title.trim().length > 0
   const canUpload = hasTitle && !recordingActive
 
   return (
-    <Card>
-      <div className="mb-3.5 flex items-start justify-between gap-4">
-        <div>
-          <p className="mb-0.5 mt-0 text-[12px] text-content-tertiary">Manual capture</p>
-          <h2 className="m-0 text-[20px] font-medium text-content-primary">New meeting</h2>
+    <Card variant="flat">
+      <div className="mb-5 flex items-start justify-between gap-3">
+        <div className="min-w-0 pt-0.5">
+          <p className="m-0 text-[12px] text-content-tertiary">Notetaker</p>
+          <h2 className="m-0 mt-0.5 text-[22px] font-medium leading-tight text-content-primary">
+            New Meeting
+          </h2>
         </div>
-        <Mic size={16} className="mt-0.5 text-content-secondary" aria-hidden="true" />
+        <PanelControls onOpenSettings={onOpenSettings} userName={userName} />
       </div>
       <label
         htmlFor="meeting-title"
-        className="mb-1.5 block text-[14px] font-medium text-content-primary"
+        className="mb-2 block text-[13px] font-medium text-content-primary"
       >
         Meeting title
       </label>
@@ -635,15 +652,15 @@ function CaptureCard({
         disabled={recordingActive}
         onChange={(e) => setTitle(e.target.value)}
         placeholder="e.g. Tax compliance — Henderson & Co"
-        className="ui-control h-7 w-full rounded-control border border-edge-tertiary bg-bg-secondary px-2 text-[14px] text-content-primary placeholder:text-content-tertiary focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
+        className="ui-control h-9 w-full rounded-control border border-edge-tertiary bg-bg-secondary px-2.5 text-[14px] text-content-primary placeholder:text-content-tertiary focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
       />
-      <label
-        htmlFor="meeting-duration"
-        className="mb-1.5 mt-3 block text-[14px] font-medium text-content-primary"
-      >
-        Planned duration
-      </label>
-      <div className="flex items-center gap-2">
+      <div className="mt-4 flex items-center gap-2.5">
+        <label
+          htmlFor="meeting-duration"
+          className="shrink-0 text-[13px] font-medium text-content-primary"
+        >
+          Planned duration
+        </label>
         {/* type="text", not "number": the native spinner buttons clash with
             the flat design system and nobody clicks to 30 — people type.
             clampAdhocDurationMinutes sanitizes on blur and on start. */}
@@ -655,47 +672,37 @@ function CaptureCard({
           disabled={recordingActive}
           onChange={(e) => setDurationText(e.target.value)}
           onBlur={() => setDurationText(String(clampAdhocDurationMinutes(durationText)))}
-          className="ui-control h-7 w-20 rounded-control border border-edge-tertiary bg-bg-secondary px-2 text-[14px] text-content-primary focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
+          className="ui-control h-9 w-16 shrink-0 rounded-control border border-edge-tertiary bg-bg-secondary px-2 text-center text-[14px] text-content-primary focus:border-brand-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
         />
-        <span className="text-[12px] text-content-tertiary">
-          minutes · a reminder offers Extend 5 minutes before the end
-        </span>
+        <span className="shrink-0 text-[12px] text-content-tertiary">minutes</span>
       </div>
-      <button
-        type="button"
-        aria-expanded={attendeesOpen}
-        onClick={() => setAttendeesOpen((open) => !open)}
-        className="ui-control my-3 grid w-full grid-cols-[1fr_auto_auto] items-center gap-2.5 border-y border-edge-tertiary bg-transparent py-2.5 text-left text-[14px] text-content-primary max-[400px]:grid-cols-[1fr_auto]"
-      >
-        <span className="flex items-center gap-2">
-          <Users size={16} aria-hidden="true" />
-          Add attendees
-        </span>
-        <span className="mn-disclosure-detail text-[12px] text-content-tertiary">
-          {attendees.length > 0 ? `${attendees.length} selected · optional` : 'Optional'}
-        </span>
-        <ChevronDown
-          size={16}
-          aria-hidden="true"
-          className={`text-content-tertiary transition-transform duration-150 ${
-            attendeesOpen ? 'rotate-180' : ''
-          }`}
-        />
-      </button>
-      {attendeesOpen && (
-        <div className="ui-enter">
+      <p className="m-0 mt-1.5 text-[12px] text-content-tertiary">
+        A reminder offers Extend 5 minutes before the end.
+      </p>
+      <div className="mt-4 flex items-start gap-2.5">
+        <div className="w-[88px] shrink-0 pt-1.5">
+          <span className="flex items-center gap-1.5 text-[13px] font-medium text-content-primary">
+            <Users size={15} aria-hidden="true" />
+            Attendees
+          </span>
+          <span className="mn-disclosure-detail mt-0.5 block text-[11px] text-content-tertiary">
+            {attendees.length > 0 ? `${attendees.length} selected` : 'Optional'}
+          </span>
+        </div>
+        <div className="min-w-0 flex-1">
           <AttendeePicker
             people={people}
             selected={attendees}
             onChange={setAttendees}
             disabled={recordingActive}
             directoryUnavailable={directoryUnavailable}
+            hideLabel
           />
         </div>
-      )}
-      <div className="grid grid-cols-2 gap-2">
+      </div>
+      <div className="mt-5 grid grid-cols-2 gap-3">
         <label
-          className={`ui-control flex min-h-7 items-center justify-center gap-1 rounded-control border border-edge-secondary bg-bg-secondary px-2 text-[14px] text-content-primary ${
+          className={`ui-control flex min-h-10 items-center justify-center gap-1.5 rounded-control border border-edge-secondary bg-bg-secondary px-2 text-[14px] text-content-primary ${
             canUpload ? 'cursor-pointer hover:bg-bg-tertiary' : 'cursor-not-allowed opacity-45'
           }`}
           title={
@@ -724,7 +731,7 @@ function CaptureCard({
           type="button"
           disabled={!canUpload}
           onClick={() => onStart(title.trim(), attendees, clampAdhocDurationMinutes(durationText))}
-          className="ui-control flex min-h-7 items-center justify-center gap-1 rounded-control border border-transparent bg-[var(--color-button-primary)] px-2 text-[14px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="ui-control flex min-h-10 items-center justify-center gap-1.5 rounded-control border border-transparent bg-[var(--color-button-primary)] px-2 text-[14px] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Mic size={16} strokeWidth={1.75} />
           Start recording

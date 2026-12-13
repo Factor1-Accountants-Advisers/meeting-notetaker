@@ -63,8 +63,7 @@ export function PreviewApp(): JSX.Element {
 
   return (
     <AppShell
-      active={view === 'recording' ? null : view}
-      onSelect={navigate}
+      windowControlsInContent={view === 'home' || view === 'settings'}
       recordingState={recording ? 'recording' : processing ? 'processing' : 'idle'}
       statusText={
         recording
@@ -80,11 +79,12 @@ export function PreviewApp(): JSX.Element {
       recordingPausedAt={recording ? session.pausedAt : null}
       recordingPausedAccum={recording ? session.pausedAccum : 0}
       onOpenRecording={recording ? () => setView('recording') : null}
-      userName={USER.name}
     >
       {view === 'home' && (
         <HomeScreen
           previewMode
+          onOpenSettings={() => setView('settings')}
+          userName={USER.name}
           recordingState={processing ? 'processing' : 'idle'}
           postCaptureNotice={
             processingTitle

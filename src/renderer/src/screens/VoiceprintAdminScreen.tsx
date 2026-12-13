@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
   CheckCircle2,
-  Loader2,
   RefreshCw,
   ShieldCheck,
   Trash2,
@@ -12,6 +11,9 @@ import {
   X
 } from 'lucide-react'
 import { Card } from '@renderer/components/ui/Card'
+import { SkeletonRows } from '@renderer/components/ui/Skeleton'
+import { Spinner } from '@renderer/components/ui/Spinner'
+import { useDelayedVisible } from '@renderer/lib/useDelayedVisible'
 import { SelectMenu, type SelectOption } from '@renderer/components/ui/SelectMenu'
 import {
   deleteVoiceprint,
@@ -217,7 +219,7 @@ export function VoiceprintAdminView({
           disabled={loading}
           className="ui-control flex min-h-8 items-center gap-1.5 rounded-control border border-edge-secondary px-2.5 text-[13px] text-content-primary hover:bg-bg-secondary disabled:opacity-45"
         >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          {loading ? <Spinner size={14} /> : <RefreshCw size={14} />}
           Refresh
         </button>
       </div>
@@ -349,7 +351,7 @@ function VoiceprintRecordCard({
               onClick={() => onAction('disable')}
               className="ui-control flex min-h-8 items-center gap-1.5 rounded-control border border-edge-secondary px-2.5 text-[13px] text-content-primary hover:bg-bg-secondary disabled:opacity-45"
             >
-              {busy ? <Loader2 size={14} className="animate-spin" /> : <UserRoundX size={14} />}
+              {busy ? <Spinner size={14} /> : <UserRoundX size={14} />}
               Disable
             </button>
           ) : (
@@ -359,7 +361,7 @@ function VoiceprintRecordCard({
               onClick={() => onAction('enable')}
               className="ui-control flex min-h-8 items-center gap-1.5 rounded-control border border-edge-info bg-bg-info px-2.5 text-[13px] text-content-info hover:opacity-90 disabled:opacity-45"
             >
-              {busy ? <Loader2 size={14} className="animate-spin" /> : <UserRoundCheck size={14} />}
+              {busy ? <Spinner size={14} /> : <UserRoundCheck size={14} />}
               Re-enable
             </button>
           )}
@@ -440,7 +442,7 @@ export function VoiceprintConfirmation({
             onClick={onConfirm}
             className="ui-control flex min-h-8 items-center gap-1.5 rounded-control border border-edge-danger bg-bg-danger px-3 text-[13px] text-content-danger hover:opacity-90 disabled:opacity-45"
           >
-            {busy && <Loader2 size={14} className="animate-spin" />}
+            {busy && <Spinner size={14} />}
             {deleting ? 'Delete permanently' : 'Disable voiceprint'}
           </button>
         </div>
@@ -473,10 +475,14 @@ function StatusBadge({ status }: { status: VoiceprintAdminStatus }): JSX.Element
 }
 
 function LoadingRow({ label }: { label: string }): JSX.Element {
+  // Patience threshold rather than an instant placeholder: a fast response shows
+  // only the label, so the list never flashes skeletons it is about to replace.
+  // The height is reserved either way, so the card does not jump when they land.
+  const showSkeletons = useDelayedVisible(true)
   return (
-    <Card className="flex items-center justify-center gap-2 px-3 py-4 text-[13px] text-content-tertiary">
-      <Loader2 size={15} className="animate-spin" />
-      {label}
+    <Card className="px-3 py-3">
+      <p className="m-0 text-[13px] text-content-tertiary">{label}</p>
+      <div className="mt-2 min-h-[124px]">{showSkeletons ? <SkeletonRows rows={3} /> : null}</div>
     </Card>
   )
 }

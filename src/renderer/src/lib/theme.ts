@@ -23,7 +23,10 @@ export function useTheme(): { theme: Theme; setTheme: (theme: Theme) => void } {
     const apply = (): void => {
       const dark = theme === 'dark' || (theme === 'system' && systemPrefersDark())
       root.classList.toggle('dark', dark)
-      window.api?.setTitleBarTheme?.(dark ? 'dark' : 'light')
+      // The panel paints its own surface from CSS variables, and the window is
+      // frameless and transparent, so there are no native title-bar glyphs left
+      // to recolour — the old setTitleBarTheme bridge was removed with the
+      // overlay (docs/decisions/2026-12-11-floating-panel-window.md).
     }
 
     apply()
