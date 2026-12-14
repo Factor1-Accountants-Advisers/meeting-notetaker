@@ -37,6 +37,7 @@ jobs:
           npm run verify:full-dev
           npm run verify:toast-xml
           npm run verify:invitee-prompt
+          npm run verify:notification-history
           npm run verify:invitee-cards
           npm run verify:email-notice
           npm run verify:backend-supervisor

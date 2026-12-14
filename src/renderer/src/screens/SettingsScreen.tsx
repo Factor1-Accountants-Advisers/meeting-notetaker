@@ -27,6 +27,8 @@ interface Props {
   theme: Theme
   onSetTheme: (theme: Theme) => void
   userName: string
+  onOpenNotifications?: () => void
+  notificationUnreadCount?: number
   userEmail: string
   isStorageAdmin: boolean
   onOpenVoiceprintAdmin: () => void
@@ -52,6 +54,8 @@ export function SettingsScreen({
   theme,
   onSetTheme,
   userName,
+  onOpenNotifications,
+  notificationUnreadCount,
   userEmail,
   isStorageAdmin,
   onOpenVoiceprintAdmin,
@@ -223,6 +227,8 @@ export function SettingsScreen({
             title="Settings"
             onClose={onClose}
             userName={userName}
+            onOpenNotifications={onOpenNotifications}
+            notificationUnreadCount={notificationUnreadCount}
           />
 
           <div>
@@ -324,6 +330,8 @@ export function SettingsScreen({
             backLabel="Settings"
             onBack={() => setPage('main')}
             userName={userName}
+            onOpenNotifications={onOpenNotifications}
+            notificationUnreadCount={notificationUnreadCount}
           />
 
           <SettingsGroup title="Appearance">
@@ -419,12 +427,16 @@ function SettingsHeader({
   eyebrow,
   title,
   onClose,
-  userName
+  userName,
+  onOpenNotifications,
+  notificationUnreadCount
 }: {
   eyebrow: string
   title: string
   onClose: () => void
   userName?: string
+  onOpenNotifications?: () => void
+  notificationUnreadCount?: number
 }): JSX.Element {
   return (
     <SettingsPageHeader
@@ -433,6 +445,8 @@ function SettingsHeader({
       backLabel="Home"
       onBack={onClose}
       userName={userName}
+      onOpenNotifications={onOpenNotifications}
+      notificationUnreadCount={notificationUnreadCount}
     />
   )
 }
@@ -451,13 +465,17 @@ function SettingsPageHeader({
   title,
   backLabel,
   onBack,
-  userName
+  userName,
+  onOpenNotifications,
+  notificationUnreadCount
 }: {
   eyebrow: string
   title: string
   backLabel: string
   onBack: () => void
   userName?: string
+  onOpenNotifications?: () => void
+  notificationUnreadCount?: number
 }): JSX.Element {
   return (
     <div className="mb-1 flex items-start justify-between gap-3">
@@ -476,7 +494,11 @@ function SettingsPageHeader({
           <h2 className="m-0 text-[22px] font-medium leading-tight text-content-primary">{title}</h2>
         </div>
       </div>
-      <PanelControls userName={userName} />
+      <PanelControls
+        userName={userName}
+        onOpenNotifications={onOpenNotifications}
+        notificationUnreadCount={notificationUnreadCount}
+      />
     </div>
   )
 }

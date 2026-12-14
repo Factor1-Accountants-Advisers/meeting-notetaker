@@ -63,6 +63,8 @@ export interface InviteePromptRequest {
   meetingId: string
   title: string
   candidates: InviteePromptCandidate[]
+  /** Omit for the legacy native toast and chime. */
+  presentation?: 'in-app' | 'toast'
 }
 
 export interface InviteeDecisionMessage {
@@ -310,8 +312,9 @@ const api = {
     return () => ipcRenderer.removeListener('recording:end-extended', handler)
   },
 
-  /** Ask main to show the "email invitees?" toast and start its 2-minute
-   *  timer (IN-488). The answer arrives through onInviteeDecision. */
+  /** Start main's 2-minute "email invitees?" timer (IN-488). A native toast
+   *  is shown unless presentation is 'in-app'. Toast answers and timeout
+   *  arrive through onInviteeDecision. */
   promptInvitees: (request: InviteePromptRequest): void =>
     ipcRenderer.send('delivery:prompt-invitees', request),
 

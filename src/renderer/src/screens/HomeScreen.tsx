@@ -133,6 +133,8 @@ interface HomeProps {
   /** Settings and the signed-in avatar live in the capture card's top-right
    *  corner: the window keeps no chrome of its own to hold them. */
   onOpenSettings?: () => void
+  onOpenNotifications?: () => void
+  notificationUnreadCount?: number
   userName?: string
 }
 
@@ -161,6 +163,8 @@ export function HomeScreen({
   onDismissBlobDeliveryNotice,
   onRetryBlobDelivery,
   onOpenSettings,
+  onOpenNotifications,
+  notificationUnreadCount,
   userName
 }: HomeProps): JSX.Element {
   const { data: staff, offline } = useLive(
@@ -222,6 +226,8 @@ export function HomeScreen({
         people={staff}
         directoryUnavailable={offline}
         onOpenSettings={onOpenSettings}
+        onOpenNotifications={onOpenNotifications}
+        notificationUnreadCount={notificationUnreadCount}
         userName={userName}
       />
     </div>
@@ -611,6 +617,8 @@ function CaptureCard({
   people,
   directoryUnavailable,
   onOpenSettings,
+  onOpenNotifications,
+  notificationUnreadCount,
   userName
 }: {
   onStart: (title: string, attendees: ManualAttendee[], durationMinutes: number) => void
@@ -620,6 +628,8 @@ function CaptureCard({
   people: StaffMember[]
   directoryUnavailable: boolean
   onOpenSettings?: () => void
+  onOpenNotifications?: () => void
+  notificationUnreadCount?: number
   userName?: string
 }): JSX.Element {
   const [title, setTitle] = useState('')
@@ -637,7 +647,12 @@ function CaptureCard({
             New Meeting
           </h2>
         </div>
-        <PanelControls onOpenSettings={onOpenSettings} userName={userName} />
+        <PanelControls
+          userName={userName}
+          onOpenNotifications={onOpenNotifications}
+          notificationUnreadCount={notificationUnreadCount}
+          onOpenSettings={onOpenSettings}
+        />
       </div>
       <label
         htmlFor="meeting-title"

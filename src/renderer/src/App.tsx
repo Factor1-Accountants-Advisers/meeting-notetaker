@@ -3,6 +3,9 @@ import { acknowledgeCallEnd, queueCallEnd, replayCallEndOutbox } from './lib/pro
 import { findPromptedCallMeetingId, promptedCallRecoveryAction, resumeApprovedPromptedSharing, withPromptedCallEnded } from './lib/promptedCallRecovery'
 import { shouldHandleAutoStop } from './lib/promptedCallStopGuard'
 import { AppShell } from './components/shell/AppShell'
+import { InviteeDecisionDialog, NotificationInbox } from './components/feedback/NotificationInbox'
+import { inviteePromptPresentation, postCaptureNotification, type NotificationEvent } from './lib/notificationHistory'
+import { useNotificationHistory } from './lib/useNotificationHistory'
 import { AuthFrame } from './components/shell/AuthFrame'
 import { BootScreen } from './components/shell/BootScreen'
 import { EnrollmentModal } from './components/EnrollmentModal'
@@ -59,7 +62,6 @@ import {
   resurfaceKind,
   sendingLaterMessage,
   shouldPrompt,
-  withDismissed,
   type InviteeCandidate,
   type InviteeDecisionSource
 } from './lib/inviteePrompt'
@@ -95,17 +97,6 @@ function loadDismissedInviteeCards(): string[] {
     return parseDismissed(localStorage.getItem(DISMISSED_INVITEE_CARDS_KEY))
   } catch {
     return []
-  }
-}
-
-function rememberDismissedInviteeCard(meetingId: string): void {
-  try {
-    localStorage.setItem(
-      DISMISSED_INVITEE_CARDS_KEY,
-      JSON.stringify(withDismissed(loadDismissedInviteeCards(), meetingId))
-    )
-  } catch {
-    // Storage unavailable: the card simply comes back on the next launch.
   }
 }
 
@@ -277,7 +268,20 @@ function App(): JSX.Element {
     return unsubscribe
   }, [logDryRun])
   const [autoRecordingState, setAutoRecordingState] = useState<'idle' | 'recording' | 'processing'>('idle')
-  const [postCaptureNotice, setPostCaptureNotice] = useState<PostCaptureNotice>(null)
+  const [postCaptureNotice, updatePostCaptureNotice] = useState<PostCaptureNotice>(null)
+  const [captureNotices, setCaptureNotices] = useState<Record<string, NonNullable<PostCaptureNotice>>>({})
+  const [inboxOpen, setInboxOpen] = useState(false)
+  const [inviteeDialogId, setInviteeDialogId] = useState<string | null>(null)
+  const account = user?.email.trim().toLowerCase() ?? null
+  const accountRef = useRef(account)
+  useEffect(() => { accountRef.current = account }, [account])
+  const { rows: notificationHistory, record: recordEvent, markRead: markNotificationRead } = useNotificationHistory(account)
+  const setPostCaptureNotice = useCallback((notice: NonNullable<PostCaptureNotice>) => {
+    if (accountRef.current !== account || !account) return
+    updatePostCaptureNotice(notice)
+    setCaptureNotices((current) => ({ ...current, [notice.meetingId]: notice }))
+    recordEvent(postCaptureNotification(notice, Date.now()))
+  }, [account, recordEvent])
   const [blobDeliveryNotices, setBlobDeliveryNotices] = useState<
     Record<string, BlobDeliveryNotice>
   >({})
@@ -301,6 +305,47 @@ function App(): JSX.Element {
   // IN-488: questions and send-later actions that survived a restart.
   const [inviteeCards, setInviteeCards] = useState<InviteeResurfacedCard[]>([])
   const { theme, setTheme } = useTheme()
+
+  useEffect(() => {
+    for (const card of inviteeCards) {
+      recordEvent({
+        id: `invitee:${card.meetingId}:${card.kind}`,
+        title: card.title,
+        message: card.kind === 'pending' ? 'Transcript ready. Review who should receive it.' :
+          card.kind === 'send_later' ? 'Transcript available to send to invitees.' : 'Transcript delivery needs attention.',
+        tone: 'info',
+        occurredAt: Date.now()
+      })
+    }
+    for (const notice of Object.values(blobDeliveryNotices)) {
+      recordEvent({
+        id: `storage:${notice.meetingId}:${notice.status}`,
+        title: notice.title,
+        message: notice.status === 'uploaded' ? 'Meeting record saved to secure storage.' :
+          notice.status === 'failed' ? 'Secure storage upload failed.' : 'Saving to secure storage.',
+        tone: notice.status === 'uploaded' ? 'success' : notice.status === 'failed' ? 'warning' : 'info',
+        occurredAt: Date.now()
+      })
+    }
+    for (const entry of interrupted) {
+      recordEvent({
+        id: `recovery:interrupted:${entry.key}`,
+        title: entry.title,
+        message: 'An interrupted recording can be recovered from Home.',
+        tone: 'warning',
+        occurredAt: Date.now()
+      })
+    }
+    for (const entry of unuploaded) {
+      recordEvent({
+        id: `recovery:unuploaded:${entry.meetingId}`,
+        title: entry.title,
+        message: 'This recording is saved locally and can be uploaded again.',
+        tone: 'warning',
+        occurredAt: Date.now()
+      })
+    }
+  }, [inviteeCards, blobDeliveryNotices, interrupted, unuploaded, recordEvent])
 
   useEffect(() => {
     return () => {
@@ -1246,15 +1291,6 @@ function App(): JSX.Element {
     }))
   }
 
-  const removeBlobDeliveryNotice = (meetingId: string): void => {
-    setBlobDeliveryNotices((current) => {
-      if (!(meetingId in current)) return current
-      const next = { ...current }
-      delete next[meetingId]
-      return next
-    })
-  }
-
   const watchBlobDelivery = (
     meetingId: string,
     title: string,
@@ -1362,6 +1398,7 @@ function App(): JSX.Element {
     notAskedMessage: string
   ): Promise<void> => {
     const state = await fetchInvitees(meetingId, recorderEmail)
+    if (!account || accountRef.current !== account) return
     // Nobody to ask about, already answered, the kill switch, the attendees
     // override, or an older backend (404): deliver now. Without a stored
     // approval the backend sends to the organiser only.
@@ -1384,10 +1421,18 @@ function App(): JSX.Element {
         message: inviteeQuestion(candidates),
         invitees: candidates
       })
+      const presentation = inviteePromptPresentation(
+        document.visibilityState === 'visible',
+        document.hasFocus(),
+        !recordingRef.current && !document.querySelector('dialog[open], [aria-modal="true"]')
+      )
       const answer = await new Promise<InviteeAnswer>((resolve) => {
         inviteeHoldsRef.current.set(meetingId, resolve)
-        window.api.promptInvitees({ meetingId, title, candidates })
+        if (presentation === 'in-app') setInviteeDialogId((current) => current ?? meetingId)
+        window.api.promptInvitees({ meetingId, title, candidates, presentation })
       })
+      if (accountRef.current !== account) return
+      setInviteeDialogId((current) => current === meetingId ? null : current)
       window.api.debugLog?.('[invitee-prompt] answered', { meetingId, ...answer })
 
       // Recorded BEFORE delivery starts, on its own request, so every retry of
@@ -1480,11 +1525,6 @@ function App(): JSX.Element {
       message: 'Saving to SharePoint and emailing transcript…'
     })
     await runDeliveryPass(meetingId, card.title, user.email, 'first')
-  }
-
-  const dismissInviteeCard = (meetingId: string): void => {
-    rememberDismissedInviteeCard(meetingId)
-    takeInviteeCard(meetingId)
   }
 
   const watchProcessing = (meetingId: string, title: string): void => {
@@ -1596,11 +1636,6 @@ function App(): JSX.Element {
         errorCode: null
       })
     }
-  }
-
-  const dismissBlobDeliveryNotice = (meetingId: string): void => {
-    nextBlobDeliveryEpoch(meetingId)
-    removeBlobDeliveryNotice(meetingId)
   }
 
   const retryTranscriptEmail = async (meetingId: string, title: string): Promise<void> => {
@@ -1752,8 +1787,7 @@ function App(): JSX.Element {
     watchProcessing(meetingId, title)
   }
 
-  const retryPostCapture = async (meetingId: string, title: string): Promise<void> => {
-    const state = postCaptureNotice?.state
+  const retryPostCapture = async (meetingId: string, title: string, state: NonNullable<PostCaptureNotice>['state']): Promise<void> => {
     if (state === 'upload_failed') {
       await retrySavedUpload(meetingId, title)
     } else if (state === 'processing_failed') {
@@ -1900,6 +1934,19 @@ function App(): JSX.Element {
     setGateFailure(null)
     setSignInError(null)
     setEnrollmentLoading(false)
+    accountRef.current = null
+    for (const [meetingId, resolve] of inviteeHoldsRef.current) {
+      window.api.closeInviteePrompt?.(meetingId)
+      // Release the waiting task. The account guard exits before recording a
+      // decision, so the unanswered prompt can be recovered after sign-in.
+      resolve({ approved: false, source: 'timeout' })
+    }
+    inviteeHoldsRef.current.clear()
+    setInboxOpen(false)
+    setInviteeDialogId(null)
+    updatePostCaptureNotice(null)
+    setCaptureNotices({})
+    setInviteeCards([])
     setBlobDeliveryNotices({})
     setStorageAdmin(false)
     setView('home')
@@ -2021,6 +2068,64 @@ function App(): JSX.Element {
       ? activePostCaptureNotice.title
       : null
 
+  type InboxAction = { label: string; run: () => void }
+  const actions = new Map<string, InboxAction>()
+  const liveMessages = new Map<string, string>()
+  const reviewInvitees = (meetingId: string): void => {
+    setInboxOpen(false)
+    setInviteeDialogId(meetingId)
+  }
+  for (const notice of Object.values(captureNotices)) {
+    const id = postCaptureNotification(notice, 0).id
+    liveMessages.set(id, notice.message)
+    const { meetingId, title } = notice
+    if (notice.state === 'awaiting_invitees') {
+      actions.set(id, { label: 'Review invitees', run: () => reviewInvitees(meetingId) })
+    } else if (notice.state === 'ready' && notice.invitees?.length) {
+      const count = notice.invitees.length
+      actions.set(id, { label: 'Send to invitees', run: () => void sendToInvitees(meetingId, title, count) })
+    } else if (notice.state.endsWith('_failed')) {
+      const label = notice.state === 'upload_failed' ? 'Retry upload' : notice.state === 'email_failed' ? 'Retry email' : 'Check status'
+      actions.set(id, { label, run: () => void retryPostCapture(meetingId, title, notice.state) })
+    }
+  }
+  for (const card of inviteeCards) {
+    const [label, run] = card.kind === 'pending'
+      ? ['Review invitees', () => reviewInvitees(card.meetingId)] as const
+      : card.kind === 'send_later'
+        ? ['Send to invitees', () => sendInviteeCard(card.meetingId)] as const
+        : ['Deliver now', () => void deliverInviteeCard(card.meetingId)] as const
+    actions.set(`invitee:${card.meetingId}:${card.kind}`, { label, run })
+  }
+  for (const notice of Object.values(blobDeliveryNotices)) {
+    if (notice.status === 'failed') {
+      actions.set(`storage:${notice.meetingId}:failed`, {
+        label: 'Retry storage', run: () => void retryMeetingBlobDelivery(notice.meetingId, notice.title)
+      })
+    }
+  }
+  const rows = notificationHistory.map((row: NotificationEvent) => ({
+    ...row,
+    message: liveMessages.get(row.id) ?? row.message,
+    actionLabel: actions.get(row.id)?.label
+  }))
+  const notificationUnreadCount = rows.filter((row) => !row.read).length
+  const livePrompt = inviteeDialogId ? captureNotices[inviteeDialogId] : undefined
+  const recoveredPrompt = inviteeCards.find((card) => card.meetingId === inviteeDialogId && card.kind === 'pending')
+  const prompt = livePrompt?.state === 'awaiting_invitees'
+    ? { title: livePrompt.title, invitees: livePrompt.invitees ?? [], recovered: false }
+    : recoveredPrompt ? { title: recoveredPrompt.title, invitees: recoveredPrompt.candidates, recovered: true } : null
+  const respondToPrompt = (approved: boolean): void => {
+    if (!inviteeDialogId || !prompt) return
+    setInviteeDialogId(null)
+    if (prompt.recovered) void answerInviteeCard(inviteeDialogId, approved)
+    else answerInviteePrompt(inviteeDialogId, approved)
+  }
+  const openInbox = (): void => {
+    setInviteeDialogId(null)
+    setInboxOpen(true)
+  }
+
   return (
     <AppShell
       windowControlsInContent={view === 'home' || view === 'settings'}
@@ -2081,21 +2186,8 @@ function App(): JSX.Element {
           unuploadedRecordings={unuploaded}
           onRetryUnuploaded={retryUnuploaded}
           onDiscardUnuploaded={discardUnuploaded}
-          postCaptureNotice={postCaptureNotice}
-          onDismissPostCaptureNotice={() => setPostCaptureNotice(null)}
-          onRetryPostCapture={(meetingId, title) => void retryPostCapture(meetingId, title)}
-          onAnswerInviteePrompt={answerInviteePrompt}
-          onSendToInvitees={(meetingId, title, count) => void sendToInvitees(meetingId, title, count)}
-          inviteeCards={inviteeCards}
-          onAnswerInviteeCard={(meetingId, approved) => void answerInviteeCard(meetingId, approved)}
-          onSendInviteeCard={sendInviteeCard}
-          onDeliverInviteeCard={(meetingId) => void deliverInviteeCard(meetingId)}
-          onDismissInviteeCard={dismissInviteeCard}
-          blobDeliveryNotices={Object.values(blobDeliveryNotices)}
-          onDismissBlobDeliveryNotice={dismissBlobDeliveryNotice}
-          onRetryBlobDelivery={(meetingId, title) =>
-            void retryMeetingBlobDelivery(meetingId, title)
-          }
+          onOpenNotifications={openInbox}
+          notificationUnreadCount={notificationUnreadCount}
         />
       )}
       {view === 'settings' && (
@@ -2103,11 +2195,34 @@ function App(): JSX.Element {
           theme={theme}
           onSetTheme={setTheme}
           userName={user.name}
+          onOpenNotifications={openInbox}
+          notificationUnreadCount={notificationUnreadCount}
           userEmail={user.email}
           isStorageAdmin={storageAdmin}
           onOpenVoiceprintAdmin={() => setView('voiceprint-admin')}
           onSignOut={signOut}
           onClose={() => setView('home')}
+        />
+      )}
+      {inboxOpen && !prompt && (
+        <NotificationInbox
+          rows={rows}
+          onClose={() => setInboxOpen(false)}
+          onMarkAllRead={() => markNotificationRead()}
+          onAction={(id) => {
+            markNotificationRead(id)
+            actions.get(id)?.run()
+          }}
+        />
+      )}
+      {prompt && (
+        <InviteeDecisionDialog
+          title={prompt.title}
+          inviteeNames={prompt.invitees.map((invitee) => invitee.name || invitee.email)}
+          expires={!prompt.recovered}
+          onApprove={() => respondToPrompt(true)}
+          onDecline={() => respondToPrompt(false)}
+          onClose={() => { setInviteeDialogId(null) }}
         />
       )}
       {view === 'voiceprint-admin' && storageAdmin && (
