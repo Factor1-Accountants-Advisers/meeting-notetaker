@@ -1,6 +1,6 @@
 {
   "name": "meeting-notetaker",
-  "version": "2.0.45",
+  "version": "2.0.46",
   "description": "Meeting recording, transcription, speaker identification, and transcript delivery",
   "main": "./out/main/index.js",
   "author": "Factor1",
@@ -46,6 +46,7 @@
     "verify:teams-call-prompt": "esbuild scripts/verify-teams-call-prompt.ts --bundle --platform=node --format=cjs --outfile=out/verify-teams-call-prompt.cjs --log-level=error --external:electron && node out/verify-teams-call-prompt.cjs",
     "verify:join-watch": "esbuild scripts/verify-join-watch.ts --bundle --platform=node --format=cjs --outfile=out/verify-join-watch.cjs --log-level=error --external:electron && node out/verify-join-watch.cjs",
     "verify:invitee-prompt": "esbuild scripts/verify-invitee-prompt.ts --bundle --platform=node --format=cjs --outfile=out/verify-invitee-prompt.cjs --log-level=error --external:electron && node out/verify-invitee-prompt.cjs",
+    "verify:notification-history": "esbuild scripts/verify-notification-history.ts --bundle --platform=node --format=cjs --outfile=out/verify-notification-history.cjs --log-level=error && node out/verify-notification-history.cjs",
     "verify:toast-xml": "esbuild scripts/verify-toast-xml.ts --bundle --platform=node --format=cjs --outfile=out/verify-toast-xml.cjs --log-level=error && node out/verify-toast-xml.cjs",
     "verify:backend-supervisor-ownership": "esbuild scripts/verify-backend-supervisor-ownership.ts --bundle --platform=node --format=cjs --outfile=out/verify-backend-supervisor-ownership.cjs --log-level=error --external:typescript && node out/verify-backend-supervisor-ownership.cjs",
     "verify:backend-supervisor": "esbuild scripts/verify-backend-supervisor.ts --bundle --platform=node --format=cjs --outfile=out/verify-backend-supervisor.cjs --log-level=error && node out/verify-backend-supervisor.cjs",

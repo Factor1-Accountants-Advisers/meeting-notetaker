@@ -1,12 +1,11 @@
 /**
  * Invitee prompt runtime (IN-488): the Electron half of invitee-prompt-core.
  *
- * Toasts live in the main process; the renderer cannot show one. The renderer
- * owns delivery, so it asks main to prompt (`delivery:prompt-invitees`), and
- * main relays the first answer back (`delivery:invitee-decision`), the same
- * direction as the tray's Pause/Stop relay. When the owner answers on the
- * in-app card instead, the renderer sends `delivery:close-invitee-prompt` so
- * main's timer cannot fire "declined" while they are looking at the card.
+ * The renderer owns delivery and asks main to arm the prompt timeout
+ * (`delivery:prompt-invitees`), with or without a native toast and chime.
+ * Main relays a toast answer or timeout back (`delivery:invitee-decision`).
+ * When the owner answers on the in-app card, the renderer closes the prompt
+ * (`delivery:close-invitee-prompt`) to cancel the timeout.
  */
 import { BrowserWindow, ipcMain, Notification } from 'electron'
 import {

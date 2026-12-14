@@ -91,6 +91,20 @@ function request(meetingId: string): InviteePromptRequest {
   assert.ok(h.logs.includes('[invitee-prompt] shown'))
 }
 
+// ---- in-app presentation is quiet and uses the same timeout ----------------
+{
+  const h = harness()
+  h.engine.show({ ...request('m1'), presentation: 'in-app' })
+  assert.deepEqual(h.shown, [], 'an in-app prompt does not show a native toast')
+  assert.equal(h.chimes(), 0, 'an in-app prompt does not sound the native chime')
+  h.advance(2 * 60_000 - 1)
+  assert.deepEqual(h.decisions, [], 'not before the existing two-minute lifetime')
+  h.advance(1)
+  assert.deepEqual(h.decisions, [{ meetingId: 'm1', approved: false, source: 'timeout' }])
+  h.advance(2 * 60_000)
+  assert.equal(h.decisions.length, 1, 'timeout settles the prompt only once')
+}
+
 // ---- toast answer ----------------------------------------------------------
 {
   const h = harness()
@@ -133,6 +147,32 @@ function request(meetingId: string): InviteePromptRequest {
   assert.deepEqual(h.closed, ['m1'])
   h.advance(TOAST_LIFETIME_MS * 2)
   assert.deepEqual(h.decisions, [], 'the renderer already has its own answer')
+}
+
+// ---- closing a quiet prompt leaves settlement to the renderer --------------
+{
+  const h = harness()
+  h.engine.show({ ...request('m1'), presentation: 'in-app' })
+  h.advance(2 * 60_000 - 1)
+  h.engine.closeFromApp('m1')
+  h.advance(2 * 60_000)
+  assert.deepEqual(h.decisions, [], 'the renderer already has its own answer')
+  assert.deepEqual(h.closed, [], 'there was no native toast to close')
+  assert.equal(h.engine.openCount(), 0)
+}
+
+// ---- an old native click cannot settle a replacement in-app prompt ----------
+{
+  const h = harness()
+  h.engine.show({ ...request('m1'), presentation: 'toast' })
+  assert.deepEqual(h.shown, ['m1'], 'explicit toast displays a native toast')
+  assert.equal(h.chimes(), 1, 'explicit toast keeps the native chime')
+  h.engine.show({ ...request('m1'), presentation: 'in-app' })
+  assert.deepEqual(h.closed, ['m1'], 'switching presentation closes the prior toast')
+  h.engine.answerFromToast('m1', true)
+  assert.deepEqual(h.decisions, [], 'a stale native click cannot approve the in-app prompt')
+  h.advance(2 * 60_000)
+  assert.deepEqual(h.decisions, [{ meetingId: 'm1', approved: false, source: 'timeout' }])
 }
 
 // ---- stale click ------------------------------------------------------------
@@ -206,6 +246,17 @@ function request(meetingId: string): InviteePromptRequest {
     ['David Ahlhaus', 'mel@factor1.com.au', 'sam@factor1.com.au']
   )
   assert.deepEqual(parseInviteePromptRequest(request('m1')), request('m1'))
+  for (const presentation of ['in-app', 'toast'] as const) {
+    const payload = { ...request('m1'), presentation }
+    assert.deepEqual(parseInviteePromptRequest(payload), payload, 'IPC preserves a valid presentation')
+  }
+  for (const presentation of ['modal', ' in-app ', null, 1, {}]) {
+    assert.equal(
+      parseInviteePromptRequest({ ...request('m1'), presentation }),
+      null,
+      'invalid presentation cannot silently become a native toast'
+    )
+  }
   assert.equal(parseInviteePromptRequest(null), null)
   assert.equal(parseInviteePromptRequest({ meetingId: '', title: 't', candidates: [] }), null)
   assert.equal(

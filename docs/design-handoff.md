@@ -137,7 +137,17 @@ Every screen sits in an app shell:
 - `TopBar` — the chrome row: live recording timer or quiet processing detail,
   plus minimise/close on screens whose own header does not carry them
 - `WindowControls` — minimise and close only, for screens with no header
-- `PanelControls` — avatar, minimise, Settings, close, for Home and Settings
+- `PanelControls` — avatar, notification bell with unread count, minimise,
+  Settings, close, for Home and Settings
+- `NotificationInbox` — recent meeting and recording updates in a scrollable
+  dialog. History is local to the signed-in account (last 50 events, up to 30
+  days); actions are rebuilt from current delivery state, never persisted as
+  executable choices.
+- `InviteeDecisionDialog` — replaces the inline delivery question when the
+  app is focused and no recording or dialog is active. Otherwise the app
+  keeps the native toast without taking focus. **Just me** and **Email invitees**
+  are the only delivery choices. Close or Escape dismisses without answering;
+  the organiser-only timeout and explicit send-later action remain unchanged.
 - `AuthFrame` — the pre-shell equivalent of `AppShell`: controls, gutter, and
   content-sized height for sign-in, the gate and the wizard
 - `CaptureCard` — `Card variant="flat"`: the window surface itself, with the

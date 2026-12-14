@@ -25,6 +25,8 @@ export interface InviteePromptRequest {
   meetingId: string
   title: string
   candidates: InviteePromptCandidate[]
+  /** Omit for the legacy native toast and chime. */
+  presentation?: 'in-app' | 'toast'
 }
 
 export type InviteeDecisionSource = 'toast' | 'app' | 'timeout'
@@ -60,7 +62,7 @@ export interface InviteePromptDeps {
 
 export interface InviteePromptEngine {
   show(request: InviteePromptRequest): void
-  /** A toast button was clicked. Ignored when no prompt is open for it. */
+  /** A toast button was clicked. Ignored when no toast prompt is open for it. */
   answerFromToast(meetingId: string, approved: boolean): void
   /** The owner answered on the in-app card: close up, send nothing. */
   closeFromApp(meetingId: string): void
@@ -77,7 +79,14 @@ export function inviteeDisplayNames(candidates: readonly InviteePromptCandidate[
  *  shape-wise, and an empty candidate list means there is nothing to ask. */
 export function parseInviteePromptRequest(value: unknown): InviteePromptRequest | null {
   if (!value || typeof value !== 'object') return null
-  const raw = value as { meetingId?: unknown; title?: unknown; candidates?: unknown }
+  const raw = value as {
+    meetingId?: unknown
+    title?: unknown
+    candidates?: unknown
+    presentation?: unknown
+  }
+  const { presentation } = raw
+  if (presentation !== undefined && presentation !== 'in-app' && presentation !== 'toast') return null
   if (typeof raw.meetingId !== 'string') return null
   // The id keys the open-prompt map, so a whitespace-only one would open a
   // prompt no toast click and no close could ever match.
@@ -97,11 +106,13 @@ export function parseInviteePromptRequest(value: unknown): InviteePromptRequest 
   return {
     meetingId,
     title: typeof raw.title === 'string' ? raw.title : '',
-    candidates
+    candidates,
+    ...(presentation === undefined ? {} : { presentation })
   }
 }
 
 interface OpenPrompt {
+  presentation: NonNullable<InviteePromptRequest['presentation']>
   closeToast: (() => void) | null
   timer: unknown
 }
@@ -127,18 +138,20 @@ export function createInviteePromptEngine(deps: InviteePromptDeps): InviteePromp
 
   return {
     show(request) {
-      const { meetingId } = request
+      const { meetingId, presentation = 'toast' } = request
       take(meetingId)
       let closeToast: (() => void) | null = null
-      try {
-        closeToast = deps.showToast(request)
-      } catch (err) {
-        deps.log('warn', '[invitee-prompt] toast failed', {
-          meetingId,
-          message: err instanceof Error ? err.message : String(err)
-        })
+      if (presentation === 'toast') {
+        try {
+          closeToast = deps.showToast(request)
+        } catch (err) {
+          deps.log('warn', '[invitee-prompt] toast failed', {
+            meetingId,
+            message: err instanceof Error ? err.message : String(err)
+          })
+        }
+        if (closeToast) deps.playChime()
       }
-      if (closeToast) deps.playChime()
       // The timer is the hold's backstop and runs even without a toast: the
       // in-app card is still up, and delivery must never wait forever.
       const timer = deps.timers.setTimeout(() => {
@@ -146,7 +159,7 @@ export function createInviteePromptEngine(deps: InviteePromptDeps): InviteePromp
         deps.log('info', '[invitee-prompt] timeout', { meetingId })
         deps.sendDecision({ meetingId, approved: false, source: 'timeout' })
       }, lifetimeMs)
-      open.set(meetingId, { closeToast, timer })
+      open.set(meetingId, { presentation, closeToast, timer })
       deps.log('info', '[invitee-prompt] shown', {
         meetingId,
         invitees: request.candidates.length,
@@ -155,12 +168,13 @@ export function createInviteePromptEngine(deps: InviteePromptDeps): InviteePromp
     },
 
     answerFromToast(meetingId, approved) {
-      if (!take(meetingId)) {
-        // A toast that lingered in Action Center after its timer fired. The
-        // card is the way to send later; a stale click sends nothing.
+      if (open.get(meetingId)?.presentation !== 'toast') {
+        // An old toast may linger after expiry or a switch to the in-app card.
+        // A stale click cannot settle that card or send anything.
         deps.log('info', '[invitee-prompt] stale-click', { meetingId, approved })
         return
       }
+      take(meetingId)
       deps.log('info', '[invitee-prompt] answered', { meetingId, approved, source: 'toast' })
       deps.sendDecision({ meetingId, approved, source: 'toast' })
     },
