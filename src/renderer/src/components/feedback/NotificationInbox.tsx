@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef, type JSX, type ReactNode } from 'react'
-import { Bell, Check, CircleAlert, Info, TriangleAlert, Users, X } from 'lucide-react'
+import { useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { AudioLines, Bell, Check, CircleAlert, Ellipsis, Info, Trash2, TriangleAlert, Users, X } from 'lucide-react'
 
 export interface NotificationInboxRow {
   id: string
@@ -10,6 +10,12 @@ export interface NotificationInboxRow {
   read: boolean
   tone: 'info' | 'success' | 'warning' | 'danger'
   actionLabel?: string
+}
+
+export type RecordingRecoveryItem = {
+  id: string
+  title: string
+  kind: 'interrupted' | 'saved'
 }
 
 const toneStyle = {
@@ -29,6 +35,7 @@ const timestampFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium'
 function FeedbackDialog({
   title,
   icon,
+  subject,
   description,
   children,
   footer,
@@ -36,8 +43,9 @@ function FeedbackDialog({
 }: {
   title: string
   icon: ReactNode
+  subject?: string
   description?: string
-  children: ReactNode
+  children?: ReactNode
   footer?: ReactNode
   onClose: () => void
 }): JSX.Element {
@@ -58,7 +66,7 @@ function FeedbackDialog({
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      aria-describedby={description ? descriptionId : undefined}
+      aria-describedby={subject || description ? descriptionId : undefined}
       aria-modal="true"
       onCancel={(event) => {
         event.preventDefault()
@@ -73,12 +81,15 @@ function FeedbackDialog({
       data-no-drag
     >
       <section className="ui-enter flex max-h-full min-w-0 w-full max-w-[460px] flex-col overflow-hidden rounded-card border border-edge-secondary bg-[var(--color-background-popover)]">
-        <header className="flex shrink-0 items-start gap-2.5 border-b border-edge-tertiary px-3.5 py-3">
+        <header className={`flex shrink-0 items-start gap-2.5 px-3.5 py-3${children ? ' border-b border-edge-tertiary' : ''}`}>
           <span aria-hidden="true" className={iconClass}>{icon}</span>
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="m-0 text-[18px] font-medium">{title}</h2>
-            {description && (
-              <p id={descriptionId} className="m-0 mt-0.5 text-[12px] text-content-secondary">{description}</p>
+            {(subject || description) && (
+              <div id={descriptionId}>
+                {subject && <p className="m-0 mt-1 break-words text-[14px] font-medium">{subject}</p>}
+                {description && <p className="m-0 mt-1 break-words text-[12px] text-content-secondary">{description}</p>}
+              </div>
             )}
           </div>
           <button
@@ -91,27 +102,150 @@ function FeedbackDialog({
             <X aria-hidden="true" size={17} />
           </button>
         </header>
-        <div
+        {children && <div
           role="region"
           aria-labelledby={titleId}
           tabIndex={0}
           className="min-h-0 overflow-y-auto overscroll-contain px-3.5 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-blue"
         >
           {children}
-        </div>
+        </div>}
         {footer && <footer className="shrink-0 border-t border-edge-tertiary px-3.5 py-2.5">{footer}</footer>}
       </section>
     </dialog>
   )
 }
 
+function RecordingRecoveryList({ items, pending, onReview, onDiscard }: {
+  items: readonly RecordingRecoveryItem[]
+  pending: boolean
+  onReview: (item: RecordingRecoveryItem) => void
+  onDiscard?: (item: RecordingRecoveryItem) => void
+}): JSX.Element {
+  const [openActions, setOpenActions] = useState<string | null>(null)
+  return (
+    <ul className="m-0 grid list-none gap-2 p-0">
+      {items.map((item) => {
+        const key = `${item.kind}:${item.id}`
+        const actionsOpen = !pending && openActions === key
+        return (
+        <li key={key} className="min-w-0 rounded-control border border-edge-tertiary bg-bg-primary"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setOpenActions((open) => open === key ? null : open)
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !actionsOpen) return
+            event.preventDefault()
+            event.stopPropagation()
+            event.currentTarget.querySelector<HTMLButtonElement>('[aria-expanded=true]')?.focus()
+            setOpenActions(null)
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-1 pr-1.5">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => onReview(item)}
+            className="ui-control flex min-w-0 flex-1 items-center gap-2.5 rounded-control p-2.5 text-left hover:bg-bg-secondary disabled:opacity-60"
+          >
+            <span aria-hidden="true" className={iconClass}><AudioLines size={17} /></span>
+            <span className="min-w-0 flex-1 break-words">
+              <span className="block text-[14px] font-medium">{item.title}</span>
+              <span className="block text-[12px] text-content-secondary">
+                {item.kind === 'interrupted' ? 'Recording interrupted' : 'Saved recording not uploaded'}
+              </span>
+            </span>
+            <span className="shrink-0 rounded-control bg-[var(--color-button-primary)] px-2.5 py-1.5 text-[12px] text-[var(--color-button-primary-text)]">Transcribe</span>
+          </button>
+          {onDiscard && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setOpenActions(actionsOpen ? null : key)}
+              aria-label={`More actions for ${item.title}`}
+              aria-expanded={actionsOpen}
+              className="ui-control grid h-8 w-8 shrink-0 place-items-center rounded-md text-content-secondary hover:bg-bg-secondary disabled:opacity-60"
+            >
+              <Ellipsis aria-hidden="true" size={17} />
+            </button>
+          )}
+          </div>
+          {onDiscard && actionsOpen && (
+            <div className="flex justify-end border-t border-edge-tertiary px-2.5 py-1.5">
+              <button type="button" onClick={() => onDiscard(item)} aria-label={`Discard recording: ${item.title}`} className={`${secondaryClass} flex items-center gap-1.5 text-content-danger`}>
+                <Trash2 aria-hidden="true" size={14} /> Discard recording
+              </button>
+            </div>
+          )}
+        </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+export function RecordingRecoveryPicker({ items, onReview, onClose }: {
+  items: readonly RecordingRecoveryItem[]
+  onReview: (item: RecordingRecoveryItem) => void
+  onClose: () => void
+}): JSX.Element {
+  return (
+    <FeedbackDialog
+      title="Recordings need attention"
+      icon={<AudioLines size={17} />}
+      description="Choose a recording to recover, or come back later from Notifications."
+      onClose={onClose}
+      footer={<div className="flex justify-end"><button type="button" onClick={onClose} className={secondaryClass}>Not now</button></div>}
+    >
+      <RecordingRecoveryList items={items} pending={false} onReview={onReview} />
+    </FeedbackDialog>
+  )
+}
+
+export function DiscardRecordingDialog({ item, pending, failed, onConfirm, onClose }: {
+  item: RecordingRecoveryItem
+  pending: boolean
+  failed: boolean
+  onConfirm: () => void
+  onClose: () => void
+}): JSX.Element {
+  const close = (): void => { if (!pending) onClose() }
+  return (
+    <FeedbackDialog
+      title="Discard saved recording?"
+      icon={<Trash2 size={17} />}
+      subject={item.title}
+      description="This removes this local copy of the audio. It cannot be undone."
+      onClose={close}
+      footer={(
+        <div className="flex justify-end gap-2">
+          <button type="button" disabled={pending} onClick={close} className={secondaryClass}>Keep recording</button>
+          <button type="button" disabled={pending} onClick={onConfirm} className={`${secondaryClass} text-content-danger`}>
+            {pending ? 'Discarding…' : 'Discard recording'}
+          </button>
+        </div>
+      )}
+    >
+      {failed && <p role="alert" className="m-0 text-[12px] text-content-warning">Could not discard this copy. Try again.</p>}
+    </FeedbackDialog>
+  )
+}
+
 export function NotificationInbox({
   rows,
+  recoveryItems,
+  recoveryPending,
+  onReviewRecovery,
+  onDiscardRecovery,
   onAction,
   onMarkAllRead,
   onClose
 }: {
   rows: readonly NotificationInboxRow[]
+  recoveryItems: readonly RecordingRecoveryItem[]
+  recoveryPending: boolean
+  onReviewRecovery: (item: RecordingRecoveryItem) => void
+  onDiscardRecovery: (item: RecordingRecoveryItem) => void
   onAction: (id: string) => void
   onMarkAllRead: () => void
   onClose: () => void
@@ -127,7 +261,7 @@ export function NotificationInbox({
       footer={rows.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span role="status" className="text-[12px] text-content-secondary">
-            {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
+            {unreadCount > 0 ? `${unreadCount} unread` : recoveryItems.length ? 'No unread updates' : 'All caught up'}
           </span>
           <button
             type="button"
@@ -140,12 +274,18 @@ export function NotificationInbox({
         </div>
       )}
     >
-      {rows.length === 0 ? (
+      {recoveryItems.length > 0 && (
+        <section aria-label="Needs attention" className="mb-3">
+          <h3 className="m-0 mb-2 text-[14px] font-medium">Needs attention</h3>
+          <RecordingRecoveryList items={recoveryItems} pending={recoveryPending} onReview={onReviewRecovery} onDiscard={onDiscardRecovery} />
+        </section>
+      )}
+      {rows.length === 0 && recoveryItems.length === 0 ? (
         <div className="rounded-control bg-bg-primary px-4 py-5 text-center">
           <p className="m-0 font-medium">No notifications yet</p>
           <p className="m-0 mt-1 text-[13px] text-content-secondary">New updates will appear here.</p>
         </div>
-      ) : (
+      ) : rows.length > 0 && (
         <ul aria-label="Notification history" className="m-0 grid list-none gap-2 p-0">
           {rows.map((row) => {
             const { Icon, className } = toneStyle[row.tone]
@@ -233,6 +373,50 @@ export function InviteeDecisionDialog({
           If you don’t choose, only the organiser gets the transcript. You can still send it to invitees later from Notifications.
         </p>
       )}
+    </FeedbackDialog>
+  )
+}
+
+export function RecordingRecoveryDialog({
+  item,
+  pending,
+  problem,
+  onConfirm,
+  onClose
+}: {
+  item: RecordingRecoveryItem
+  pending: boolean
+  problem: 'retry' | 'no-audio' | null
+  onConfirm: () => void
+  onClose: () => void
+}): JSX.Element {
+  return (
+    <FeedbackDialog
+      title={item.kind === 'interrupted' ? 'Recording interrupted' : 'Recording not uploaded'}
+      icon={<AudioLines size={17} />}
+      subject={item.title}
+      description={problem === 'no-audio'
+        ? 'No saved audio was found. There is nothing to transcribe.'
+        : item.kind === 'interrupted'
+          ? 'Would you like to transcribe the audio saved before the recording stopped?'
+          : 'This recording is saved on this device. Would you like to upload it for transcription?'}
+      onClose={onClose}
+      footer={(
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button type="button" onClick={onClose} className={secondaryClass}>
+            {pending ? 'Back to notifications' : problem === 'no-audio' ? 'Close' : 'Not now'}
+          </button>
+          {problem !== 'no-audio' && (
+            <button type="button" disabled={pending} onClick={onConfirm} className={`${primaryClass} disabled:opacity-60`}>
+              {pending ? 'Uploading…' : 'Transcribe saved audio'}
+            </button>
+          )}
+        </div>
+      )}
+    >
+      {problem === 'retry' && <p role="alert" className="m-0 text-[12px] text-content-warning">
+        Could not start transcription. Your audio is still available to retry.
+      </p>}
     </FeedbackDialog>
   )
 }

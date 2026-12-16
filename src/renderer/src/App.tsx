@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { acknowledgeCallEnd, queueCallEnd, replayCallEndOutbox } from './lib/promptedCallEndOutbox'
 import { findPromptedCallMeetingId, promptedCallRecoveryAction, resumeApprovedPromptedSharing, withPromptedCallEnded } from './lib/promptedCallRecovery'
 import { shouldHandleAutoStop } from './lib/promptedCallStopGuard'
 import { AppShell } from './components/shell/AppShell'
-import { InviteeDecisionDialog, NotificationInbox } from './components/feedback/NotificationInbox'
+import {
+  DiscardRecordingDialog, InviteeDecisionDialog, NotificationInbox, RecordingRecoveryDialog,
+  RecordingRecoveryPicker, type RecordingRecoveryItem
+} from './components/feedback/NotificationInbox'
 import { inviteePromptPresentation, postCaptureNotification, type NotificationEvent } from './lib/notificationHistory'
 import { useNotificationHistory } from './lib/useNotificationHistory'
 import { AuthFrame } from './components/shell/AuthFrame'
@@ -106,6 +109,8 @@ type View = ScreenId | 'recording' | 'voiceprint-admin'
 
 // IN-129: interrupted-recording spill entries surfaced for recovery on launch.
 type SpillEntry = Awaited<ReturnType<Window['api']['spillList']>>[number]
+type RecoveryProblem = 'retry' | 'no-audio'
+type RecoveryOutcome = { kind: 'uploaded' | RecoveryProblem } | { kind: 'saved'; item: RecordingRecoveryItem }
 
 // Distinguishes spills orphaned by a previous run from any session started in
 // this one — only pre-boot sessions are offered for recovery.
@@ -272,6 +277,17 @@ function App(): JSX.Element {
   const [captureNotices, setCaptureNotices] = useState<Record<string, NonNullable<PostCaptureNotice>>>({})
   const [inboxOpen, setInboxOpen] = useState(false)
   const [inviteeDialogId, setInviteeDialogId] = useState<string | null>(null)
+  const [recoveryDialog, setRecoveryDialog] = useState<RecordingRecoveryItem | null>(null)
+  const [recoveryProblem, setRecoveryProblem] = useState<RecoveryProblem | null>(null)
+  const [recoveryPending, setRecoveryPending] = useState(false)
+  const [startupRecoveryOpen, setStartupRecoveryOpen] = useState(false)
+  const startupRecoveryChecked = useRef(new Set<string>())
+  const [spillScanAccount, setSpillScanAccount] = useState<string | null>(null)
+  const [savedScanAccount, setSavedScanAccount] = useState<string | null>(null)
+  const [discardDialog, setDiscardDialog] = useState<RecordingRecoveryItem | null>(null)
+  const [discardFailed, setDiscardFailed] = useState(false)
+  const recoveryFlight = useRef<symbol | null>(null)
+  const noAudioMeetingIds = useRef(new Set<string>())
   const account = user?.email.trim().toLowerCase() ?? null
   const accountRef = useRef(account)
   useEffect(() => { accountRef.current = account }, [account])
@@ -331,7 +347,7 @@ function App(): JSX.Element {
       recordEvent({
         id: `recovery:interrupted:${entry.key}`,
         title: entry.title,
-        message: 'An interrupted recording can be recovered from Home.',
+        message: 'This recording was interrupted before transcription.',
         tone: 'warning',
         occurredAt: Date.now()
       })
@@ -432,34 +448,40 @@ function App(): JSX.Element {
 
   // IN-129: surface recordings interrupted by sleep/crash for recovery.
   useEffect(() => {
-    if (!user || typeof window.api?.spillList !== 'function') return
+    if (!account) return
     let cancelled = false
-    window.api
-      .spillList()
-      .then((entries) => {
+    setSpillScanAccount(null)
+    void (async () => {
+      try {
+        const entries = await window.api?.spillList?.() ?? []
         const orphans = entries.filter((e) => Date.parse(e.startedAtUtc) < APP_BOOT_MS)
-        if (!cancelled && orphans.length) setInterrupted(orphans)
-      })
-      .catch(() => {})
+        if (!cancelled) setInterrupted(orphans)
+      } catch {
+        // A failed scan is not evidence that a recording can be recovered.
+      } finally {
+        if (!cancelled) setSpillScanAccount(account)
+      }
+    })()
     return () => {
       cancelled = true
     }
-  }, [user])
+  }, [account])
 
   // Resurface saved captures whose upload never succeeded (25 Aug 2026): the
   // failed-upload retry notice dies with the session that showed it, but the
   // capture files and the backend's meeting record survive. The backend
-  // record is the gate — only pending_audio meetings get a recovery card
+  // record is the gate — only pending_audio meetings get a recovery item
   // (the upload route additionally 409s re-uploads to processed meetings, so
   // double-transcription is impossible even if this filter is ever wrong).
   // Sets whose meeting is already ready are redundant local copies: cleaned
   // up quietly, which also drains the fleet's historical leftovers over time.
   useEffect(() => {
-    if (!user || typeof window.api?.listSavedRecordings !== 'function') return
+    if (!account) return
     let cancelled = false
+    setSavedScanAccount(null)
     void (async () => {
       try {
-        const saved = await window.api.listSavedRecordings()
+        const saved = await window.api?.listSavedRecordings?.() ?? []
         if (!saved.length || cancelled) return
         const meetings = await fetchMeetings()
         if (cancelled || !meetings) return
@@ -481,12 +503,37 @@ function App(): JSX.Element {
         if (!cancelled && cards.length) setUnuploaded(cards)
       } catch {
         // Best-effort; the scan simply runs again on the next launch.
+      } finally {
+        if (!cancelled) setSavedScanAccount(account)
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [user])
+  }, [account])
+
+  // A failed upload can also leave a recoverable recording in the current
+  // session. Require both a saved file and pending audio before advertising it.
+  const failedUploadId = postCaptureNotice?.state === 'upload_failed' ? postCaptureNotice.meetingId : null
+  useEffect(() => {
+    if (!account || !failedUploadId || typeof window.api?.listSavedRecordings !== 'function') return
+    let cancelled = false
+    void (async () => {
+      try {
+        const files = await window.api.listSavedRecordings()
+        const saved = files.find((file) => file.meetingId === failedUploadId)
+        if (!saved || cancelled || accountRef.current !== account) return
+        const review = await fetchMeetingReview(saved.meetingId)
+        if (cancelled || accountRef.current !== account || review?.meeting.pipeline_status !== 'pending_audio' ||
+            noAudioMeetingIds.current.has(saved.meetingId)) return
+        const title = review.meeting.title
+        setUnuploaded((list) => list.some((item) => item.meetingId === saved.meetingId) ? list : [...list, { ...saved, title }])
+      } catch {
+        // Leave unverified files to the existing recovery scan at next sign-in.
+      }
+    })()
+    return () => { cancelled = true }
+  }, [account, failedUploadId])
 
   // IN-488 (spec §3.4): a restart during the hold loses the renderer's watcher,
   // so nothing fires. On launch, meetings from the last 7 days that still owe
@@ -1176,6 +1223,29 @@ function App(): JSX.Element {
     }
   }, [signedInEmail])
 
+  const interruptedMeetingIds = useMemo(() => new Set(interrupted.map((entry) => entry.meetingId)), [interrupted])
+  const recoveryItems = useMemo<RecordingRecoveryItem[]>(() => [
+    ...interrupted.map((entry) => ({ id: entry.key, title: entry.title, kind: 'interrupted' as const })),
+    ...unuploaded.filter((entry) => !interruptedMeetingIds.has(entry.meetingId) && !noAudioMeetingIds.current.has(entry.meetingId)).map((entry) => ({
+      id: entry.meetingId, title: entry.title, kind: 'saved' as const
+    }))
+  ], [interrupted, interruptedMeetingIds, unuploaded])
+  const startupRecoveryCanShow = authChecked && !enrollmentLoading && !gateFailure && Boolean(currentPerson) &&
+    enrolmentSatisfied && view === 'home' && !recording && autoRecordingState === 'idle' && !inviteeDialogId
+
+  useEffect(() => {
+    if (!account || startupRecoveryChecked.current.has(account) ||
+        spillScanAccount !== account || savedScanAccount !== account) return
+    if (!recoveryItems.length) {
+      startupRecoveryChecked.current.add(account)
+      return
+    }
+    if (!startupRecoveryCanShow || captureStartingRef.current || inboxOpen || recoveryDialog || recoveryPending) return
+    startupRecoveryChecked.current.add(account)
+    setStartupRecoveryOpen(true)
+    if (recoveryItems.length === 1) setRecoveryDialog(recoveryItems[0])
+  }, [account, spillScanAccount, savedScanAccount, recoveryItems, startupRecoveryCanShow, inboxOpen, recoveryDialog, recoveryPending])
+
   if (!authChecked) {
     return <BootScreen />
   }
@@ -1527,7 +1597,7 @@ function App(): JSX.Element {
     await runDeliveryPass(meetingId, card.title, user.email, 'first')
   }
 
-  const watchProcessing = (meetingId: string, title: string): void => {
+  const watchProcessing = (meetingId: string, title: string, isCurrent = () => true): void => {
     const blobDeliveryEpoch = nextBlobDeliveryEpoch(meetingId)
     setPostCaptureNotice({
       state: 'processing',
@@ -1543,8 +1613,10 @@ function App(): JSX.Element {
     const startedAt = Date.now()
     const pollWindowMs = 45 * 60 * 1000
     const poll = async (): Promise<void> => {
+      if (!isCurrent()) return
       const elapsedMs = Date.now() - startedAt
       const review = await fetchMeetingReview(meetingId)
+      if (!isCurrent()) return
       const status = review?.meeting.pipeline_status
       const stageMessage = review?.meeting.pipeline_stage_message
       if (status === 'ready' && review) {
@@ -1677,7 +1749,7 @@ function App(): JSX.Element {
     await runDeliveryPass(meetingId, title, recorderEmail, 'retry')
   }
 
-  const retrySavedUpload = async (meetingId: string, title: string): Promise<void> => {
+  const retrySavedUpload = async (meetingId: string, title: string, isCurrent: () => boolean): Promise<RecoveryOutcome> => {
     setPostCaptureNotice({
       state: 'processing',
       meetingId,
@@ -1686,16 +1758,17 @@ function App(): JSX.Element {
     })
 
     const mic = await window.api.readRecording(`${meetingId}.webm`)
-    if (!mic.exists || !mic.data) {
+    if (!isCurrent()) return { kind: 'retry' }
+    if (!mic.exists || !mic.data?.byteLength) {
       setPostCaptureNotice({
         state: 'upload_failed',
         meetingId,
         title,
-        message: 'Could not find the saved local recording to retry upload. Please keep this app open and contact support.',
+        message: 'No saved audio was found. There is nothing to transcribe.',
         // Local-disk read failure — never reached the backend, no DTO.
         errorCode: null
       })
-      return
+      return { kind: 'no-audio' }
     }
 
     // Segmented capture (IN-468): a manifest sidecar lists every system-audio
@@ -1741,9 +1814,11 @@ function App(): JSX.Element {
         ]
       }
     }
+    const audioB64 = await blobToBase64(new Blob([mic.data], { type: 'audio/webm;codecs=opus' }))
+    if (!isCurrent()) return { kind: 'retry' }
     const uploaded = await uploadAudio(
       meetingId,
-      await blobToBase64(new Blob([mic.data], { type: 'audio/webm;codecs=opus' })),
+      audioB64,
       'audio/webm;codecs=opus',
       null,
       null,
@@ -1752,9 +1827,12 @@ function App(): JSX.Element {
 
     window.api.debugLog('retry saved upload finished', { meetingId, ok: Boolean(uploaded) })
     if (uploaded) {
-      void window.api.deleteSavedRecording?.(meetingId)
-      watchProcessing(meetingId, title)
-    } else {
+      // The server has the audio, even if the session that started the upload ended.
+      await window.api.deleteSavedRecording?.(meetingId).catch(() => { /* Keep the redundant local copy if cleanup fails. */ })
+      if (isCurrent()) watchProcessing(meetingId, title, isCurrent)
+      return { kind: 'uploaded' }
+    }
+    if (isCurrent()) {
       setPostCaptureNotice({
         state: 'upload_failed',
         meetingId,
@@ -1764,6 +1842,7 @@ function App(): JSX.Element {
         errorCode: null
       })
     }
+    return { kind: 'retry' }
   }
 
   const retryProcessingStatus = async (meetingId: string, title: string): Promise<void> => {
@@ -1789,7 +1868,7 @@ function App(): JSX.Element {
 
   const retryPostCapture = async (meetingId: string, title: string, state: NonNullable<PostCaptureNotice>['state']): Promise<void> => {
     if (state === 'upload_failed') {
-      await retrySavedUpload(meetingId, title)
+      await submitRecordingRecovery('saved', meetingId, title)
     } else if (state === 'processing_failed') {
       await retryProcessingStatus(meetingId, title)
     } else {
@@ -1797,24 +1876,10 @@ function App(): JSX.Element {
     }
   }
 
-  // Resurface-on-restart recovery card actions. Retry funnels into the same
-  // saved-upload path the in-session notice uses; the card entry leaves the
-  // list immediately and the post-capture notice flow takes over from there.
-  const retryUnuploaded = (meetingId: string, title: string): void => {
-    setUnuploaded((list) => list.filter((entry) => entry.meetingId !== meetingId))
-    void retrySavedUpload(meetingId, title)
-  }
-
-  const discardUnuploaded = (meetingId: string): void => {
-    setUnuploaded((list) => list.filter((entry) => entry.meetingId !== meetingId))
-    void window.api.deleteSavedRecording?.(meetingId)
-  }
-
   // IN-129: upload a spilled (interrupted) recording through the normal pipeline.
-  const recoverInterrupted = async (key: string): Promise<void> => {
-    const entry = interrupted.find((e) => e.key === key)
-    if (!entry) return
-    setInterrupted((list) => list.filter((e) => e.key !== key))
+  const recoverInterrupted = async (key: string, isCurrent: () => boolean): Promise<RecoveryOutcome> => {
+    let entry = interrupted.find((e) => e.key === key)
+    if (!entry) return { kind: 'retry' }
     try {
       const [mic, sys] = await Promise.all([
         window.api.spillRead(key, 'mic'),
@@ -1823,10 +1888,8 @@ function App(): JSX.Element {
       const micData = mic.exists && mic.data?.byteLength ? mic.data : null
       const sysData = sys.exists && sys.data?.byteLength ? sys.data : null
       const primary = micData ?? sysData
-      if (!primary) {
-        await window.api.spillDiscard(key)
-        return
-      }
+      if (!isCurrent()) return { kind: 'retry' }
+      if (!primary) return { kind: 'no-audio' }
 
       const graphMetadata = (entry.graphMetadata as GraphMeetingMetadata | undefined) ?? null
       let meetingId = entry.meetingId
@@ -1834,10 +1897,11 @@ function App(): JSX.Element {
         const created = await createMeeting(entry.title, null, entry.source, graphMetadata)
         meetingId = created?.id ?? null
       }
-      if (!meetingId) {
-        // Backend unreachable — keep the entry so the user can retry later.
-        setInterrupted((list) => [entry, ...list])
-        return
+      if (!meetingId || !isCurrent()) return { kind: 'retry' }
+      if (entry.meetingId !== meetingId) {
+        const updated = { ...entry, meetingId }
+        setInterrupted((list) => list.map((item) => item.key === key ? updated : item))
+        entry = updated
       }
 
       const name = `${meetingId}.webm`
@@ -1855,47 +1919,123 @@ function App(): JSX.Element {
       const durationSeconds =
         Math.round((Date.parse(entry.endedAtUtc) - Date.parse(entry.startedAtUtc)) / 1000) || null
       const mimeType = entry.mimeType || 'audio/webm'
+      const audioB64 = await blobToBase64(new Blob([primary]))
+      const system = micData && sysData
+        ? [{ audioB64: await blobToBase64(new Blob([sysData])), mimeType, offsetMs: 0 }]
+        : null
+      if (!isCurrent()) return { kind: 'retry' }
       const uploaded = await uploadAudio(
         meetingId,
-        await blobToBase64(new Blob([primary])),
+        audioB64,
         mimeType,
         durationSeconds,
         graphMetadata,
-        micData && sysData
-          ? [{ audioB64: await blobToBase64(new Blob([sysData])), mimeType, offsetMs: 0 }]
-          : null
+        system
       )
-      if (uploaded || savedLocally) await window.api.spillDiscard(key)
       if (uploaded) {
-        watchProcessing(meetingId, entry.title)
-      } else {
-        setPostCaptureNotice({
-          state: 'upload_failed',
-          meetingId,
-          title: entry.title,
-          message: savedLocally
-            ? 'Recovered recording saved locally, but upload failed. Retry once the backend is reachable.'
-            : 'Upload failed. The recovered audio is kept; retry once the backend is reachable.',
-          // uploadAudio() returned null — no DTO, same as the other upload_failed sites.
-          errorCode: null
-        })
-        if (!savedLocally) setInterrupted((list) => [entry, ...list])
+        await window.api.spillDiscard(key).catch(() => { /* The server has the audio. */ })
+        if (isCurrent()) {
+          setInterrupted((list) => list.filter((e) => e.key !== key))
+          setUnuploaded((list) => list.filter((e) => e.meetingId !== meetingId))
+          watchProcessing(meetingId, entry.title, isCurrent)
+        }
+        return { kind: 'uploaded' }
       }
+      if (!isCurrent()) return { kind: 'retry' }
+      setPostCaptureNotice({
+        state: 'upload_failed',
+        meetingId,
+        title: entry.title,
+        message: savedLocally
+          ? 'Recovered recording saved locally, but upload failed. Retry once the backend is reachable.'
+          : 'Upload failed. The recovered audio is kept; retry once the backend is reachable.',
+        errorCode: null
+      })
+      if (savedLocally) {
+        const saved = { meetingId, title: entry.title, savedAtUtc: entry.endedAtUtc }
+        setUnuploaded((list) => list.some((item) => item.meetingId === meetingId) ? list : [saved, ...list])
+        setInterrupted((list) => list.filter((e) => e.key !== key))
+        await window.api.spillDiscard(key).catch(() => { /* The local saved recording has the audio. */ })
+        return { kind: 'saved', item: { id: meetingId, kind: 'saved', title: entry.title } }
+      }
+      return { kind: 'retry' }
     } catch (err) {
       window.api.debugLog('interrupted recording recovery failed', {
         key,
         message: err instanceof Error ? err.message : String(err)
       })
-      setInterrupted((list) => [entry, ...list])
+      return { kind: 'retry' }
     }
   }
 
-  const discardInterrupted = async (key: string): Promise<void> => {
-    setInterrupted((list) => list.filter((e) => e.key !== key))
+  const submitRecordingRecovery = async (kind: RecordingRecoveryItem['kind'], id: string, fallbackTitle?: string): Promise<void> => {
+    if (recoveryFlight.current || !account || accountRef.current !== account) return
+    const title = kind === 'saved'
+      ? unuploaded.find((item) => item.meetingId === id)?.title ?? fallbackTitle
+      : interrupted.find((item) => item.key === id)?.title
+    if (title === undefined) return
+    const epoch = enrolmentEpochRef.current
+    const isCurrent = (): boolean => accountRef.current === account && enrolmentEpochRef.current === epoch
+    const flight = Symbol()
+    recoveryFlight.current = flight
+    setRecoveryPending(true)
+    setRecoveryProblem(null)
+    let outcome: RecoveryOutcome = { kind: 'retry' }
     try {
-      await window.api.spillDiscard(key)
+      outcome = kind === 'saved' ? await retrySavedUpload(id, title, isCurrent) : await recoverInterrupted(id, isCurrent)
     } catch {
-      // Already gone or locked — the startup sweep will retry next launch.
+      if (kind === 'saved' && isCurrent()) setPostCaptureNotice({
+        state: 'upload_failed', meetingId: id, title,
+        message: 'Could not upload the saved recording.', errorCode: null
+      })
+    } finally {
+      if (recoveryFlight.current === flight) {
+        recoveryFlight.current = null
+        if (isCurrent()) {
+          setRecoveryPending(false)
+          if (kind === 'saved' && (outcome.kind === 'uploaded' || outcome.kind === 'no-audio')) {
+            setUnuploaded((list) => list.filter((item) => item.meetingId !== id))
+          }
+          if (outcome.kind === 'no-audio') {
+            if (kind === 'interrupted') setInterrupted((list) => list.filter((item) => item.key !== id))
+            else noAudioMeetingIds.current.add(id)
+            setRecoveryProblem('no-audio')
+            // Home or history can start recovery without an open confirmation.
+            setRecoveryDialog({ kind, id, title })
+          } else if (outcome.kind === 'saved') {
+            const savedItem = outcome.item
+            setRecoveryDialog((open) => open?.kind === kind && open.id === id ? savedItem : open)
+            setRecoveryProblem('retry')
+          } else if (outcome.kind === 'uploaded') {
+            setRecoveryDialog(null)
+          } else {
+            setRecoveryProblem('retry')
+          }
+        }
+      }
+    }
+  }
+
+  const discardRecovery = async (item: RecordingRecoveryItem): Promise<void> => {
+    if (recoveryFlight.current || !account || accountRef.current !== account ||
+        !recoveryItems.some((entry) => entry.kind === item.kind && entry.id === item.id)) return
+    const epoch = enrolmentEpochRef.current
+    const isCurrent = (): boolean => accountRef.current === account && enrolmentEpochRef.current === epoch
+    recoveryFlight.current = Symbol()
+    setRecoveryPending(true)
+    setDiscardFailed(false)
+    try {
+      if (item.kind === 'interrupted') await window.api.spillDiscard(item.id)
+      else await window.api.deleteSavedRecording(item.id)
+      if (!isCurrent()) return
+      if (item.kind === 'interrupted') setInterrupted((list) => list.filter((entry) => entry.key !== item.id))
+      else setUnuploaded((list) => list.filter((entry) => entry.meetingId !== item.id))
+      setDiscardDialog(null)
+    } catch {
+      if (isCurrent()) setDiscardFailed(true)
+    } finally {
+      recoveryFlight.current = null
+      if (isCurrent()) setRecoveryPending(false)
     }
   }
 
@@ -1944,6 +2084,17 @@ function App(): JSX.Element {
     inviteeHoldsRef.current.clear()
     setInboxOpen(false)
     setInviteeDialogId(null)
+    setRecoveryDialog(null)
+    setRecoveryPending(false)
+    setRecoveryProblem(null)
+    setStartupRecoveryOpen(false)
+    setDiscardDialog(null)
+    setDiscardFailed(false)
+    setSpillScanAccount(null)
+    setSavedScanAccount(null)
+    noAudioMeetingIds.current.clear()
+    setInterrupted([])
+    setUnuploaded([])
     updatePostCaptureNotice(null)
     setCaptureNotices({})
     setInviteeCards([])
@@ -2084,7 +2235,8 @@ function App(): JSX.Element {
     } else if (notice.state === 'ready' && notice.invitees?.length) {
       const count = notice.invitees.length
       actions.set(id, { label: 'Send to invitees', run: () => void sendToInvitees(meetingId, title, count) })
-    } else if (notice.state.endsWith('_failed')) {
+    } else if (notice.state.endsWith('_failed') &&
+               !(notice.state === 'upload_failed' && noAudioMeetingIds.current.has(meetingId))) {
       const label = notice.state === 'upload_failed' ? 'Retry upload' : notice.state === 'email_failed' ? 'Retry email' : 'Check status'
       actions.set(id, { label, run: () => void retryPostCapture(meetingId, title, notice.state) })
     }
@@ -2104,6 +2256,10 @@ function App(): JSX.Element {
       })
     }
   }
+  // Current disk-backed entries are actionable independently of read history.
+  // Don't offer a second, unconfirmed retry for the same meeting in that history.
+  for (const entry of unuploaded) actions.delete(`capture:${entry.meetingId}:upload_failed`)
+  for (const id of interruptedMeetingIds) if (id) actions.delete(`capture:${id}:upload_failed`)
   const rows = notificationHistory.map((row: NotificationEvent) => ({
     ...row,
     message: liveMessages.get(row.id) ?? row.message,
@@ -2115,6 +2271,20 @@ function App(): JSX.Element {
   const prompt = livePrompt?.state === 'awaiting_invitees'
     ? { title: livePrompt.title, invitees: livePrompt.invitees ?? [], recovered: false }
     : recoveredPrompt ? { title: recoveredPrompt.title, invitees: recoveredPrompt.candidates, recovered: true } : null
+  const activeRecovery = recoveryDialog && (recoveryPending || recoveryProblem === 'no-audio' || recoveryItems.some(
+    (item) => item.kind === recoveryDialog.kind && item.id === recoveryDialog.id
+  )) ? recoveryDialog : null
+  const recoveryPickerVisible = startupRecoveryOpen && startupRecoveryCanShow && !activeRecovery && recoveryItems.length > 0
+  const recoveryDialogVisible = (!startupRecoveryOpen || startupRecoveryCanShow) ? activeRecovery : null
+  const reviewRecovery = (item: RecordingRecoveryItem): void => {
+    if (account) startupRecoveryChecked.current.add(account)
+    setRecoveryProblem(null)
+    setRecoveryDialog(item)
+  }
+  const closeRecovery = (): void => {
+    setRecoveryDialog(null)
+    setStartupRecoveryOpen(false)
+  }
   const respondToPrompt = (approved: boolean): void => {
     if (!inviteeDialogId || !prompt) return
     setInviteeDialogId(null)
@@ -2123,6 +2293,7 @@ function App(): JSX.Element {
   }
   const openInbox = (): void => {
     setInviteeDialogId(null)
+    closeRecovery()
     setInboxOpen(true)
   }
 
@@ -2176,16 +2347,6 @@ function App(): JSX.Element {
             void uploadRecording(title, file, attendees)
           }
           recordingState={shellRecordingState}
-          interruptedRecordings={interrupted.map((e) => ({
-            key: e.key,
-            title: e.title,
-            interruptedAtUtc: e.endedAtUtc
-          }))}
-          onRecoverInterrupted={(key) => void recoverInterrupted(key)}
-          onDiscardInterrupted={(key) => void discardInterrupted(key)}
-          unuploadedRecordings={unuploaded}
-          onRetryUnuploaded={retryUnuploaded}
-          onDiscardUnuploaded={discardUnuploaded}
           onOpenNotifications={openInbox}
           notificationUnreadCount={notificationUnreadCount}
         />
@@ -2204,15 +2365,43 @@ function App(): JSX.Element {
           onClose={() => setView('home')}
         />
       )}
-      {inboxOpen && !prompt && (
+      {inboxOpen && !prompt && !activeRecovery && !recoveryPickerVisible && !discardDialog && (
         <NotificationInbox
           rows={rows}
+          recoveryItems={recoveryItems}
+          recoveryPending={recoveryPending}
+          onReviewRecovery={reviewRecovery}
+          onDiscardRecovery={(item) => {
+            setDiscardFailed(false)
+            setDiscardDialog(item)
+          }}
           onClose={() => setInboxOpen(false)}
           onMarkAllRead={() => markNotificationRead()}
           onAction={(id) => {
             markNotificationRead(id)
             actions.get(id)?.run()
           }}
+        />
+      )}
+      {recoveryPickerVisible && !prompt && (
+        <RecordingRecoveryPicker items={recoveryItems} onReview={reviewRecovery} onClose={closeRecovery} />
+      )}
+      {recoveryDialogVisible && !prompt && (
+        <RecordingRecoveryDialog
+          item={recoveryDialogVisible}
+          pending={recoveryPending}
+          problem={recoveryProblem}
+          onConfirm={() => void submitRecordingRecovery(recoveryDialogVisible.kind, recoveryDialogVisible.id)}
+          onClose={closeRecovery}
+        />
+      )}
+      {discardDialog && !prompt && (
+        <DiscardRecordingDialog
+          item={discardDialog}
+          pending={recoveryPending}
+          failed={discardFailed}
+          onConfirm={() => void discardRecovery(discardDialog)}
+          onClose={() => setDiscardDialog(null)}
         />
       )}
       {prompt && (

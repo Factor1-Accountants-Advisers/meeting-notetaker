@@ -3,7 +3,6 @@ import { useState } from 'react'
 /** One action-button style for every notice card (they had five drifted copies). */
 const NOTICE_ACTION = 'rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info'
 import {
-  AlertTriangle,
   CheckCircle2,
   Loader2,
   Mail,
@@ -31,22 +30,6 @@ import {
   type InviteeDeliveryStatus
 } from '../lib/inviteePrompt'
 import { useLive } from '@renderer/lib/useLive'
-
-/** A recording interrupted by sleep/crash, recoverable from its spill file (IN-129). */
-export interface InterruptedRecording {
-  key: string
-  title: string
-  interruptedAtUtc: string
-}
-
-/** A saved capture whose upload never succeeded, resurfaced after restart
- *  (25 Aug 2026). Offered only when the backend still marks the meeting
- *  pending_audio — the server record, not the files, gates the card. */
-export interface UnuploadedRecording {
-  meetingId: string
-  title: string
-  savedAtUtc: string
-}
 
 // IN-479: every ad-hoc recording carries a planned duration so the
 // scheduled-end auto-stop and 5-minute extension reminder arm for it.
@@ -84,12 +67,6 @@ interface HomeProps {
   onStartRecording: (title: string, attendees: ManualAttendee[], durationMinutes: number) => void
   onUploadRecording: (title: string, file: File, attendees: ManualAttendee[]) => void
   recordingState?: 'idle' | 'recording' | 'processing'
-  interruptedRecordings?: InterruptedRecording[]
-  onRecoverInterrupted?: (key: string) => void
-  onDiscardInterrupted?: (key: string) => void
-  unuploadedRecordings?: UnuploadedRecording[]
-  onRetryUnuploaded?: (meetingId: string, title: string) => void
-  onDiscardUnuploaded?: (meetingId: string) => void
   postCaptureNotice?: {
     state:
       | 'processing'
@@ -143,12 +120,6 @@ export function HomeScreen({
   onStartRecording,
   onUploadRecording,
   recordingState,
-  interruptedRecordings,
-  onRecoverInterrupted,
-  onDiscardInterrupted,
-  unuploadedRecordings,
-  onRetryUnuploaded,
-  onDiscardUnuploaded,
   postCaptureNotice,
   onDismissPostCaptureNotice,
   onRetryPostCapture,
@@ -174,22 +145,6 @@ export function HomeScreen({
 
   return (
     <div className="flex flex-col gap-3">
-      {interruptedRecordings?.map((entry) => (
-        <InterruptedRecordingNotice
-          key={entry.key}
-          entry={entry}
-          onRecover={onRecoverInterrupted}
-          onDiscard={onDiscardInterrupted}
-        />
-      ))}
-      {unuploadedRecordings?.map((entry) => (
-        <UnuploadedRecordingNotice
-          key={entry.meetingId}
-          entry={entry}
-          onRetry={onRetryUnuploaded}
-          onDiscard={onDiscardUnuploaded}
-        />
-      ))}
       {inviteeCards?.map((card) => (
         <InviteeResurfacedNotice
           key={card.meetingId}
@@ -301,119 +256,6 @@ function BlobDeliveryNoticeCard({
         </div>
       </div>
     </Card>
-  )
-}
-
-/** Offer recovery of a recording interrupted by lid-close/sleep/crash (IN-129). */
-function InterruptedRecordingNotice({
-  entry,
-  onRecover,
-  onDiscard
-}: {
-  entry: InterruptedRecording
-  onRecover?: (key: string) => void
-  onDiscard?: (key: string) => void
-}): JSX.Element {
-  const interruptedAt = new Date(entry.interruptedAtUtc)
-  const when = Number.isNaN(interruptedAt.getTime())
-    ? null
-    : interruptedAt.toLocaleString('en-GB', {
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit'
-      })
-
-  return (
-    <div className="rounded-lg border border-edge-warning bg-bg-warning px-3 py-2.5 text-content-warning">
-      <div className="flex items-start gap-2">
-        <AlertTriangle className="mt-0.5 shrink-0" size={16} strokeWidth={1.75} />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium">{entry.title}</div>
-          <div className="mt-0.5 text-[12px] opacity-90">
-            This recording was interrupted{when ? ` around ${when}` : ''} — likely by sleep or a
-            closed laptop. The captured audio was saved and can still be transcribed.
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {onRecover && (
-            <button
-              type="button"
-              className="rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info"
-              onClick={() => onRecover(entry.key)}
-            >
-              Upload for transcription
-            </button>
-          )}
-          {onDiscard && (
-            <button
-              type="button"
-              className="text-[12px] opacity-80 hover:opacity-100"
-              onClick={() => onDiscard(entry.key)}
-            >
-              Discard
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function UnuploadedRecordingNotice({
-  entry,
-  onRetry,
-  onDiscard
-}: {
-  entry: UnuploadedRecording
-  onRetry?: (meetingId: string, title: string) => void
-  onDiscard?: (meetingId: string) => void
-}): JSX.Element {
-  const savedAt = new Date(entry.savedAtUtc)
-  const when = Number.isNaN(savedAt.getTime())
-    ? null
-    : savedAt.toLocaleString('en-GB', {
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit'
-      })
-
-  return (
-    <div className="rounded-lg border border-edge-warning bg-bg-warning px-3 py-2.5 text-content-warning">
-      <div className="flex items-start gap-2">
-        <AlertTriangle className="mt-0.5 shrink-0" size={16} strokeWidth={1.75} />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium">{entry.title}</div>
-          <div className="mt-0.5 text-[12px] opacity-90">
-            This meeting was recorded but never uploaded{when ? ` (saved ${when})` : ''}. The
-            audio is safe on this computer and can still be transcribed.
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {onRetry && (
-            <button
-              type="button"
-              className="rounded-md border border-current px-2.5 py-1 text-[12px] opacity-85 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge-info"
-              onClick={() => onRetry(entry.meetingId, entry.title)}
-            >
-              Upload for transcription
-            </button>
-          )}
-          {onDiscard && (
-            <button
-              type="button"
-              className="text-[12px] opacity-80 hover:opacity-100"
-              onClick={() => onDiscard(entry.meetingId)}
-            >
-              Discard
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
   )
 }
 
