@@ -160,6 +160,7 @@ class PipelineVoiceprintTests(unittest.IsolatedAsyncioTestCase):
             storage_actor="Joseph",
             recorder_email="recorder@example.com",
             graph_token=None,
+            attempt=1,
         )
         serialized = store.MEETINGS[self.meeting.id].model_dump_json()
         self.assertNotIn("token-123", serialized)
