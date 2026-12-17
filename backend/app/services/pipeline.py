@@ -12,6 +12,7 @@ speaker identities.
 """
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +31,7 @@ from app.schemas import (
     MeetingSource,
     PipelineStage,
     PipelineStatus,
+    TranscriptSegment,
 )
 from app.services import audio_checks
 from app.services.blob_delivery import deliver_meeting_to_blob
@@ -50,9 +52,16 @@ from app.services.llm import (
 from app.services.meeting_export import derive_meeting_type, refresh_meeting_export
 from app.services.meeting_voiceprints import resolve_meeting_voiceprints
 from app.services.speaker_matching import get_speaker_matcher
-from app.services.speech import get_speech_provider
+from app.services.speech import StubSpeechProvider, get_speech_provider
 
 logger = logging.getLogger(__name__)
+# The frozen runner configures uvicorn.error at INFO on stderr. Electron
+# forwards that stream to main.log, which the existing report can include.
+_support_logger = logging.getLogger("uvicorn.error")
+_IDENTIFICATION_UNAVAILABLE = frozenset({
+    "no_voiceprint_identification", "no_enrolled_voiceprints", "pyannote_api_key_missing",
+    "no_candidate_voiceprints", "no_identity_ranges",
+})
 
 # Simulated stage latency so the UI's queued/processing states are visible.
 STAGE_DELAY_S = 1.5
@@ -79,7 +88,7 @@ def mic_track_path(meeting_id: UUID) -> Path:
     return audio_dir() / f"{meeting_id}.mic.webm"
 
 
-async def _stamp_recorder_audio_missing(meeting_id: UUID, audio_path: Path) -> None:
+async def _stamp_recorder_audio_missing(meeting_id: UUID, audio_path: Path) -> bool | None:
     """Measure the recorder's mic track and flag silent captures on the meeting.
 
     Runs inside the background pipeline task (a full-file ffmpeg decode is too
@@ -88,7 +97,7 @@ async def _stamp_recorder_audio_missing(meeting_id: UUID, audio_path: Path) -> N
     """
     meeting = store.MEETINGS.get(meeting_id)
     if meeting is None:
-        return
+        return None
     # Only measure tracks that are genuinely the recorder's mic: the kept raw
     # mic file from dual-track uploads, or the single track of an in-person
     # capture (mic-only by construction). Online single-track audio may be the
@@ -99,14 +108,64 @@ async def _stamp_recorder_audio_missing(meeting_id: UUID, audio_path: Path) -> N
     elif meeting.source is MeetingSource.in_person:
         probe = audio_path
     else:
-        return
+        return None
     mic_silent = await asyncio.to_thread(audio_checks.is_silent, probe)
     meeting = store.MEETINGS.get(meeting_id)
     if mic_silent is None or meeting is None:
-        return
+        return None
     store.MEETINGS[meeting_id] = meeting.model_copy(update={"recorder_audio_missing": mic_silent})
     if mic_silent:
         logger.warning("mic track is silent for meeting %s — recorder audio missing", meeting_id)
+    return mic_silent
+
+
+def _log_recording_attempt(
+    meeting_id: UUID,
+    attempt: int,
+    source: MeetingSource,
+    outcome: PipelineStatus,
+    mic_silent: bool | None,
+    raw_segments: list[TranscriptSegment] | None,
+    matched_segments: list[TranscriptSegment] | None,
+    speaker_degraded: bool | None,
+) -> None:
+    """Write only the approved, content-free v1 fields to the report-visible log."""
+    valid_spans = [
+        (seg.start_ms, seg.end_ms) for seg in (raw_segments or [])
+        if 0 <= seg.start_ms < seg.end_ms
+    ]
+    # A cluster is counted as unknown if any of its turns remain unnamed.
+    # Do not substitute the rendered (possibly real-person) label for a raw label.
+    have_clusters = bool(matched_segments) and all(seg.raw_speaker for seg in matched_segments)
+    cluster_count = unknown_count = None
+    if have_clusters and matched_segments is not None:
+        cluster_count = len({seg.raw_speaker for seg in matched_segments})
+        unknown_count = len({seg.raw_speaker for seg in matched_segments if not seg.speaker_known})
+    identification_unavailable = not matched_segments or all(
+        not seg.speaker_known and seg.unknown_reason in _IDENTIFICATION_UNAVAILABLE
+        for seg in matched_segments
+    )
+    payload = {
+        "schema_version": 1,
+        "recording_id": str(meeting_id),
+        "attempt": attempt,
+        "source": source.value,
+        "outcome": outcome.value,
+        "mic": "not_measured" if mic_silent is None else "silent" if mic_silent else "signal_detected",
+        "segment_count": None if raw_segments is None else len(raw_segments),
+        "first_offset_ms": min((start for start, _ in valid_spans), default=None),
+        "last_offset_ms": max((end for _, end in valid_spans), default=None),
+        "speaker_cluster_count": cluster_count,
+        "unknown_cluster_count": unknown_count,
+        "speaker_status": (
+            "not_available" if speaker_degraded is None or not have_clusters or identification_unavailable
+            else "degraded" if speaker_degraded else "normal"
+        ),
+    }
+    event = "notetaker.recording_attempt " + json.dumps(payload, separators=(",", ":"))
+    if len(event.encode("utf-8")) > 2048:
+        raise ValueError("Diagnostic event exceeds size limit")
+    _support_logger.info(event)
 
 
 def _now() -> datetime:
@@ -223,12 +282,13 @@ def reset_invitee_state(meeting_id: UUID) -> None:
         )
 
 
-def _increment_attempt(meeting_id: UUID) -> None:
+def _increment_attempt(meeting_id: UUID) -> int | None:
     meeting = store.MEETINGS.get(meeting_id)
-    if meeting is not None:
-        store.MEETINGS[meeting_id] = meeting.model_copy(
-            update={"processing_attempt": meeting.processing_attempt + 1}
-        )
+    if meeting is None:
+        return None
+    attempt = meeting.processing_attempt + 1
+    store.MEETINGS[meeting_id] = meeting.model_copy(update={"processing_attempt": attempt})
+    return attempt
 
 
 def reconcile_interrupted_pipelines() -> int:
@@ -367,10 +427,17 @@ async def run_pipeline(
     storage_actor: str = "Unknown user",
     recorder_email: str | None = None,
     graph_token: str | None = None,
+    attempt: int | None = None,
 ) -> None:
     meeting = store.MEETINGS.get(meeting_id)
     if meeting is None:
         return
+    mic_silent: bool | None = None
+    raw_segments: list[TranscriptSegment] | None = None
+    matched_segments: list[TranscriptSegment] | None = None
+    speaker_degraded: bool | None = None
+    speech_is_stub = False
+    outcome: PipelineStatus | None = None
     try:
         await asyncio.sleep(STAGE_DELAY_S)  # sitting in the queue
         set_pipeline_state(
@@ -380,9 +447,10 @@ async def run_pipeline(
             "Transcribing and diarizing recording...",
         )
 
-        await _stamp_recorder_audio_missing(meeting_id, audio_path)
+        mic_silent = await _stamp_recorder_audio_missing(meeting_id, audio_path)
 
         speech = get_speech_provider()
+        speech_is_stub = isinstance(speech, StubSpeechProvider)
         raw_segments = await speech.transcribe_diarized(audio_path, meeting)
         await asyncio.sleep(STAGE_DELAY_S)
 
@@ -408,6 +476,8 @@ async def run_pipeline(
             audio_path,
             enrolled_voiceprints=voiceprint_resolution.records,
         )
+        matched_segments = segments
+        speaker_degraded = voiceprint_resolution.degraded
 
         set_pipeline_state(
             meeting_id,
@@ -513,6 +583,7 @@ async def run_pipeline(
             # delegated token or a short-lived SAS URL in its message.
             logger.error("meeting Blob delivery failed unexpectedly for %s", meeting_id)
         logger.info("pipeline ready for %s at %s", meeting_id, _now())
+        outcome = PipelineStatus.ready
     except Exception as exc:
         logger.exception("pipeline failed for %s", meeting_id)
         reason = classify(exc, stage="pipeline")
@@ -525,9 +596,27 @@ async def run_pipeline(
             error_code=reason.category.value,
             error_message=reason.user_sentence,
         )
+        outcome = PipelineStatus.failed
     finally:
         # Async task runs outside any request, so persist explicitly.
         store.save_snapshot()
+        current = store.MEETINGS.get(meeting_id)
+        if (attempt is not None and outcome is not None and current is not None
+                and current.processing_attempt == attempt and current.pipeline_status == outcome):
+            try:
+                _log_recording_attempt(
+                    meeting_id=meeting_id, attempt=attempt, source=meeting.source, outcome=outcome,
+                    mic_silent=mic_silent,
+                    raw_segments=None if speech_is_stub else raw_segments,
+                    matched_segments=None if speech_is_stub else matched_segments,
+                    speaker_degraded=None if speech_is_stub else speaker_degraded,
+                )
+            except Exception:
+                # Diagnostics must not affect processing or include exception content.
+                try:
+                    _support_logger.warning("notetaker.recording_attempt_diagnostic_failed")
+                except Exception:
+                    pass
 
 
 def kick_pipeline(
@@ -539,7 +628,7 @@ def kick_pipeline(
     recorder_email: str | None = None,
     graph_token: str | None = None,
 ) -> None:
-    _increment_attempt(meeting_id)
+    attempt = _increment_attempt(meeting_id)
     # The canonical export describes outputs this run is about to replace;
     # IN-386 must not be able to upload a stale artifact mid-reprocess.
     store.MEETING_EXPORTS.pop(meeting_id, None)
@@ -565,6 +654,7 @@ def kick_pipeline(
             storage_actor=storage_actor,
             recorder_email=recorder_email,
             graph_token=graph_token,
+            attempt=attempt,
         )
     )
     _PIPELINE_TASKS.add(task)

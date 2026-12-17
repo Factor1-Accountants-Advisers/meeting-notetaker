@@ -7,6 +7,9 @@ This ledger tracks Slice 1 Jira implementation items as we complete and verify t
 
 ## Current implementation evidence
 
+- [x] IN-621 follow-up — Add attempt diagnostics to existing problem-report logs (17 Dec 2026)
+  - [Support guide and verification](implementation-plans/2026-12-17-recording-attempt-diagnostics.md): 69 offline backend tests and a frozen Windows backend → Electron log → intercepted report smoke. This does not resolve the underlying intermittent transcript-quality issue.
+
 - [x] v2.0.24 — Dead-mic upload safety net + audio endpoint observer re-land (11 Aug 2026)
   - Spec: `docs/superpowers/specs/2026-08-11-audio-routing-staged-reland-design.md`; plan: `docs/superpowers/plans/2026-08-11-audio-routing-observe-reland.md`. Staged retry of the reverted 4 Aug audio-routing work: this release observes, nothing acts.
   - Backend: a mic track under 1KB with healthy system segments no longer 422s the upload — system audio is stored/merged alone, `recorder_audio_missing` stamped at upload, stale mic track unlinked (field incident: Gabby's 11 Aug recording stuck in a retry loop on `Audio is too short`). Five new tests in `backend/tests/test_system_segment_merge.py` including a real-ffmpeg mic-less merge. `api-proxy` now logs non-ok response bodies so report-problem emails carry error detail.
